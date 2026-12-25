@@ -77,7 +77,7 @@ Python packages are listed in [`requirements.txt`](requirements.txt): PySide6, p
 ## Installation
 
 ```powershell
-git clone https://github.com/<your-username>/Lyrical.git
+git clone https://github.com/AchalTyagi/Lyrical.git
 cd Lyrical
 py -3.13 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install --upgrade pip
