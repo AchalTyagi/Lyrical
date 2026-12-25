@@ -16,13 +16,7 @@ def _hidden_process_options():
     if os.name != "nt":
         return {}
 
-    startupinfo = subprocess.STARTUPINFO()
-    startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-    startupinfo.wShowWindow = subprocess.SW_HIDE
-    return {
-        "creationflags": subprocess.CREATE_NO_WINDOW,
-        "startupinfo": startupinfo,
-    }
+    return {"creationflags": subprocess.CREATE_NO_WINDOW}
 
 
 def start_managed_process(component):
