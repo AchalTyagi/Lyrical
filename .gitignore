@@ -5,6 +5,7 @@ __pycache__/
 venv/
 env/
 
+*.patch
 .env
 .env.*
 !.env.example
