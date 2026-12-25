@@ -1,0 +1,393 @@
+--- a/core/controls.py
++++ b/core/controls.py
+@@ -39,6 +39,45 @@
+     ]
+ 
+ 
++class _Dot11Ssid(ctypes.Structure):
++    _fields_ = [
++        ("uSSIDLength", wintypes.ULONG),
++        ("ucSSID", ctypes.c_ubyte * 32),
++    ]
++
++
++class _WlanAssociationAttributes(ctypes.Structure):
++    _fields_ = [
++        ("dot11Ssid", _Dot11Ssid),
++        ("dot11BssType", wintypes.DWORD),
++        ("dot11Bssid", ctypes.c_ubyte * 6),
++        ("dot11PhyType", wintypes.DWORD),
++        ("uDot11PhyIndex", wintypes.DWORD),
++        ("wlanSignalQuality", wintypes.DWORD),
++        ("ulRxRate", wintypes.DWORD),
++        ("ulTxRate", wintypes.DWORD),
++    ]
++
++
++class _WlanSecurityAttributes(ctypes.Structure):
++    _fields_ = [
++        ("bSecurityEnabled", wintypes.BOOL),
++        ("bOneXEnabled", wintypes.BOOL),
++        ("dot11AuthAlgorithm", wintypes.DWORD),
++        ("dot11CipherAlgorithm", wintypes.DWORD),
++    ]
++
++
++class _WlanConnectionAttributes(ctypes.Structure):
++    _fields_ = [
++        ("isState", wintypes.DWORD),
++        ("wlanConnectionMode", wintypes.DWORD),
++        ("strProfileName", wintypes.WCHAR * 256),
++        ("wlanAssociationAttributes", _WlanAssociationAttributes),
++        ("wlanSecurityAttributes", _WlanSecurityAttributes),
++    ]
++
++
+ class _WlanPhyRadioState(ctypes.Structure):
+     _fields_ = [
+         ("PhyIndex", wintypes.DWORD),
+@@ -508,22 +547,112 @@
+ 
+ 
+ def get_wifi_connection_name():
+-    """Return the SSID of the connected Wi-Fi network, if any."""
+-    output = _run_ps("netsh wlan show interfaces")
+-    state = ""
+-    ssid = ""
+-    for line in output.splitlines():
+-        if ":" not in line:
+-            continue
+-        label, value = line.split(":", 1)
+-        label = label.strip().lower()
+-        if label == "state":
+-            state = value.strip().lower()
+-        elif label == "ssid":
+-            ssid = value.strip()
+-    if state == "connected" and ssid:
+-        return ssid
+-    return None
++    """Return the connected Wi-Fi SSID through the native Windows WLAN API.
++
++    Using the WLAN API avoids parsing localized ``netsh`` output, which can
++    otherwise leave the Control Center showing only the generic "On" state.
++    """
++    if not hasattr(ctypes, "WinDLL"):
++        return None
++
++    wlanapi = ctypes.WinDLL("wlanapi.dll")
++    wlanapi.WlanOpenHandle.argtypes = [
++        wintypes.DWORD,
++        ctypes.c_void_p,
++        ctypes.POINTER(wintypes.DWORD),
++        ctypes.POINTER(wintypes.HANDLE),
++    ]
++    wlanapi.WlanEnumInterfaces.argtypes = [
++        wintypes.HANDLE,
++        ctypes.c_void_p,
++        ctypes.POINTER(ctypes.POINTER(_WlanInterfaceInfoList)),
++    ]
++    wlanapi.WlanQueryInterface.argtypes = [
++        wintypes.HANDLE,
++        ctypes.POINTER(_Guid),
++        wintypes.DWORD,
++        ctypes.c_void_p,
++        ctypes.POINTER(wintypes.DWORD),
++        ctypes.POINTER(ctypes.c_void_p),
++        ctypes.POINTER(wintypes.DWORD),
++    ]
++    wlanapi.WlanFreeMemory.argtypes = [ctypes.c_void_p]
++    wlanapi.WlanCloseHandle.argtypes = [wintypes.HANDLE, ctypes.c_void_p]
++
++    negotiated_version = wintypes.DWORD()
++    client = wintypes.HANDLE()
++    result = wlanapi.WlanOpenHandle(
++        2, None, ctypes.byref(negotiated_version), ctypes.byref(client)
++    )
++    if result != 0:
++        return None
++
++    interface_list = ctypes.POINTER(_WlanInterfaceInfoList)()
++    try:
++        result = wlanapi.WlanEnumInterfaces(
++            client, None, ctypes.byref(interface_list)
++        )
++        if result != 0 or not interface_list:
++            return None
++
++        interface_count = interface_list.contents.NumberOfItems
++        if not interface_count:
++            return None
++
++        entries_address = (
++            ctypes.addressof(interface_list.contents)
++            + _WlanInterfaceInfoList.Interfaces.offset
++        )
++        interfaces = ctypes.cast(
++            entries_address,
++            ctypes.POINTER(_WlanInterfaceInfo * interface_count),
++        ).contents
++
++        # WLAN_INTF_OPCODE_CURRENT_CONNECTION = 7.
++        for interface in interfaces:
++            data_size = wintypes.DWORD()
++            value_type = wintypes.DWORD()
++            connection_data = ctypes.c_void_p()
++            result = wlanapi.WlanQueryInterface(
++                client,
++                ctypes.byref(interface.InterfaceGuid),
++                7,
++                None,
++                ctypes.byref(data_size),
++                ctypes.byref(connection_data),
++                ctypes.byref(value_type),
++            )
++            try:
++                if result != 0 or not connection_data:
++                    continue
++
++                connection = ctypes.cast(
++                    connection_data,
++                    ctypes.POINTER(_WlanConnectionAttributes),
++                ).contents
++                # wlan_interface_state_connected = 1.
++                if connection.isState != 1:
++                    continue
++
++                ssid = connection.wlanAssociationAttributes.dot11Ssid
++                length = min(int(ssid.uSSIDLength), 32)
++                if not length:
++                    continue
++
++                name = bytes(ssid.ucSSID[:length]).decode(
++                    "utf-8", errors="replace"
++                ).strip()
++                if name:
++                    return name
++            finally:
++                if connection_data:
++                    wlanapi.WlanFreeMemory(connection_data)
++
++        return None
++    finally:
++        if interface_list:
++            wlanapi.WlanFreeMemory(interface_list)
++        wlanapi.WlanCloseHandle(client, None)
+ 
+ 
+ def get_wifi_network_details():
+@@ -572,6 +701,14 @@
+         if details["status"].lower() != "connected":
+             details["status"] = "Disconnected"
+ 
++    # The native WLAN API is language-independent; use it as the authoritative
++    # SSID/status source even when Windows has localized netsh field labels.
++    connected_ssid = get_wifi_connection_name()
++    if connected_ssid:
++        details["ssid"] = connected_ssid
++        details["network"] = connected_ssid
++        details["status"] = "Connected"
++
+     network = _run_ps(
+         "$net = Get-NetIPConfiguration -Detailed | Where-Object { "
+         "$_.NetAdapter.Status -eq 'Up' -and "
+--- a/islands/system.py
++++ b/islands/system.py
+@@ -7,7 +7,7 @@
+ )
+ import threading
+ 
+-from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter
++from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
+ from PySide6.QtWidgets import QLabel, QPushButton, QWidget
+ 
+ from core.logging_config import get_logger
+@@ -57,6 +57,44 @@
+         self.signals.completed.emit(self.generation, self.refresh_volume, volume, self.refresh_brightness, brightness)
+ 
+ 
++class _LoadingSpinner(QWidget):
++    """Small native Qt spinner used while Wi-Fi details are being retrieved."""
++
++    def __init__(self, parent=None):
++        super().__init__(parent)
++        self._angle = 0
++        self._timer = QTimer(self)
++        self._timer.setInterval(16)
++        self._timer.timeout.connect(self._advance)
++        self.setFixedSize(30, 30)
++        self.setAttribute(Qt.WA_TransparentForMouseEvents)
++        self.hide()
++
++    def start(self):
++        self.show()
++        if not self._timer.isActive():
++            self._timer.start()
++        self.update()
++
++    def stop(self):
++        self._timer.stop()
++        self.hide()
++
++    def _advance(self):
++        self._angle = (self._angle + 10) % 360
++        self.update()
++
++    def paintEvent(self, event):
++        painter = QPainter(self)
++        painter.setRenderHint(QPainter.Antialiasing)
++        pen = QPen(QColor("#e8ffffff"), 2.4)
++        pen.setCapStyle(Qt.RoundCap)
++        painter.setPen(pen)
++        painter.setBrush(Qt.NoBrush)
++        arc_rect = self.rect().adjusted(4, 4, -4, -4)
++        painter.drawArc(arc_rect, self._angle * 16, 245 * 16)
++
++
+ class _NetworkDetailsSignals(QObject):
+     completed = Signal(object)
+ 
+@@ -230,6 +268,8 @@
+         self._slider_refresh_signals.completed.connect(self._apply_slider_refresh)
+         self.network_details = None
+         self.network_detail_labels = {}
++        self.network_loading_spinner = None
++        self.network_loading_label = None
+         self.network_details_signals = _NetworkDetailsSignals()
+         self.network_details_signals.completed.connect(self._apply_network_details)
+         self.network_details_loading = False
+@@ -555,6 +595,28 @@
+         self.network_details_animation.setDuration(260)
+         self.network_details_animation.setEasingCurve(QEasingCurve.OutCubic)
+ 
++        self.network_loading_spinner = _LoadingSpinner(card)
++        self.network_loading_spinner.move(
++            (card.width() - self.network_loading_spinner.width()) // 2,
++            max(72, card.height() // 2 - 25),
++        )
++
++        self.network_loading_label = QLabel(
++            "Loading Wi-Fi details...", card
++        )
++        self.network_loading_label.setGeometry(
++            18,
++            self.network_loading_spinner.y() + 34,
++            card.width() - 36,
++            22,
++        )
++        self.network_loading_label.setAlignment(Qt.AlignCenter)
++        self.network_loading_label.setFont(QFont("Segoe UI", 9))
++        self.network_loading_label.setStyleSheet(
++            "background: transparent; border: none; color: #d8ffffff;"
++        )
++        self.network_loading_label.hide()
++
+         close = QPushButton(card)
+         close.setGeometry(card.width() - 38, 12, 26, 26)
+         close.setIcon(make_icon("close", QColor("#ffffff")))
+@@ -607,8 +669,25 @@
+             value.setFont(QFont("Segoe UI", 9))
+             value.setStyleSheet("background: transparent; border: none;")
+             value.setWordWrap(True)
++            label.hide()
++            value.hide()
+             self.network_detail_labels[key] = (label, value)
+ 
++    def _set_network_details_loading(self, loading):
++        """Show the spinner until the complete details request has finished."""
++        if self.network_loading_spinner is not None:
++            if loading:
++                self.network_loading_spinner.start()
++            else:
++                self.network_loading_spinner.stop()
++
++        if self.network_loading_label is not None:
++            self.network_loading_label.setVisible(loading)
++
++        for label, value in self.network_detail_labels.values():
++            label.setVisible(not loading)
++            value.setVisible(not loading)
++
+     def _open_wifi_details(self, _pos=None):
+         if self.network_details is None:
+             return
+@@ -636,9 +715,7 @@
+             self.network_details_animation.setEndValue(target_geometry)
+             self.network_details_animation.start()
+ 
+-        for key in self.network_detail_labels:
+-            _, value = self.network_detail_labels[key]
+-            value.setText("Loading...")
++        self._set_network_details_loading(True)
+ 
+         if not self.network_details_loading:
+             self.network_details_loading = True
+@@ -646,6 +723,10 @@
+             QThreadPool.globalInstance().start(task)
+ 
+     def _close_wifi_details(self):
++        if self.network_loading_spinner is not None:
++            self.network_loading_spinner.stop()
++        if self.network_loading_label is not None:
++            self.network_loading_label.hide()
+         if self.network_details_animation is not None:
+             self.network_details_animation.stop()
+         if self.network_details is not None:
+@@ -675,6 +756,7 @@
+             else:
+                 value_text = details.get(key, "N/A")
+             value.setText(str(value_text))
++        self._set_network_details_loading(False)
+ 
+     def _style_tile(self, button, enabled, status):
+         if button is None:
+@@ -740,6 +822,14 @@
+             self._style_tile(self.wifi_button, wifi_on, ("Wi-Fi is on" if wifi_on is True else "Wi-Fi is off" if wifi_on is False else "Wi-Fi state unavailable"))
+             self._wifi_name_generation += 1
+             if wifi_on is True:
++                if not self._wifi_connection_name and self.wifi_state_label is not None:
++                    self.wifi_state_label.setText("Loading...")
++                    self.wifi_state_label.setToolTip(
++                        "Reading connected Wi-Fi network name"
++                    )
++                    self.wifi_button.setToolTip(
++                        "Reading connected Wi-Fi network name"
++                    )
+                 task = _WifiNameTask(
+                     self._wifi_name_generation, self._wifi_name_signals
+                 )
+@@ -755,9 +845,13 @@
+             return
+         self._wifi_connection_name = name or None
+         if not self._wifi_connection_name:
+-            self.wifi_state_label.setText("On")
+-            self.wifi_state_label.setToolTip("Wi-Fi is on")
+-            self.wifi_button.setToolTip("Wi-Fi is on")
++            self.wifi_state_label.setText("Not connected")
++            self.wifi_state_label.setToolTip(
++                "Wi-Fi is on, but no connected network was detected"
++            )
++            self.wifi_button.setToolTip(
++                "Wi-Fi is on, but no connected network was detected"
++            )
+             return
+         self._set_wifi_connection_label(self._wifi_connection_name)
+ 
+@@ -821,6 +915,18 @@
+                 self.network_details.setGeometry(
+                     20, 54, self.content_w - 40, self.content_h - 68
+                 )
++                if self.network_loading_spinner is not None:
++                    self.network_loading_spinner.move(
++                        (self.network_details.width() - self.network_loading_spinner.width()) // 2,
++                        max(72, self.network_details.height() // 2 - 25),
++                    )
++                if self.network_loading_label is not None:
++                    self.network_loading_label.setGeometry(
++                        18,
++                        self.network_loading_spinner.y() + 34,
++                        self.network_details.width() - 36,
++                        22,
++                    )
+             self.place()
+             self.apply_shape()
+ 
