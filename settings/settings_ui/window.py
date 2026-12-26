@@ -31,7 +31,7 @@ import settings
 from core.base import WIDTH as MUSIC_ISLAND_WIDTH
 from .face_gallery import ClockFaceGallery
 from .preview import LivePreview
-from .theme import COLORS, SPACING, STYLESHEET
+from .theme import COLORS, SPACING, build_stylesheet, use_theme
 
 
 
@@ -155,6 +155,55 @@ MEDIA_PLAYERS_SPECS = [
     bool_spec("only_listed_players", "Only listed players", default=False),
     spec("players", "Players", "text"),
 ]
+
+
+PAGES = (
+    # section, title, icon code, fallback icon, description
+    ("SETTINGS", "General", 0xE713, "⚙",
+     "Configure the lyrics box appearance, text, position and behaviour."),
+    ("ISLANDS", "Music Island", 0xEC4F, "♪",
+     "Appearance, size, music options and behaviour of the Music Island."),
+    ("ISLANDS", "Clock Island", 0xE917, "◷",
+     "Clock face and island appearance."),
+    ("ISLANDS", "System Island", 0xE7F4, "◧",
+     "Appearance and visible controls of the System Island."),
+    ("ISLANDS", "Shortcuts Island", 0xE71D, "▦",
+     "Appearance and behaviour of the Shortcuts Island."),
+    ("ISLANDS", "Clipboard Island", 0xE77F, "❐",
+     "Appearance, size and animation of the Clipboard Island."),
+    ("APP", "Media Players", 0xE768, "▶",
+     "Control which Windows media sessions Lyrical follows."),
+    ("APP", "Advanced", 0xE90F, "⋯",
+     "Application logs and reset."),
+    ("APP", "About", 0xE946, "ⓘ",
+     "Application information, local data and network use."),
+)
+ISLAND_PAGES = {1: "music", 2: "clock", 3: "system", 4: "shortcuts", 5: "clipboard"}
+
+SWITCH_HELP = {
+    "box_enabled": "Show the floating synced lyrics window on the desktop.",
+    "click_through": "Let mouse clicks pass through the lyrics box.",
+    "ask_on_close": "Ask for confirmation before closing Lyrical.",
+    "only_listed_players": "Follow only the players listed below.",
+}
+
+
+def app_badge():
+    """The rounded app icon shown in the header."""
+    pixmap = QPixmap(64, 64)
+    pixmap.fill(Qt.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.Antialiasing)
+    painter.setPen(Qt.NoPen)
+    painter.setBrush(QColor(COLORS["accent"]))
+    painter.drawRoundedRect(0, 0, 64, 64, 18, 18)
+    painter.setPen(QColor(COLORS["accent_text"]))
+    font = painter.font()
+    font.setPixelSize(36)
+    painter.setFont(font)
+    painter.drawText(pixmap.rect(), Qt.AlignCenter, "♪")
+    painter.end()
+    return pixmap
 
 
 class ToggleSwitch(QCheckBox):
@@ -461,15 +510,22 @@ def make_card(title, specs, value_of, registry):
         row.setContentsMargins(
             SPACING["md"], SPACING["xs"], SPACING["sm"], SPACING["xs"]
         )
+        text = QVBoxLayout()
+        text.setSpacing(0)
         label = QLabel(spec_["label"])
         label.setWordWrap(True)
-        row.addWidget(label, 1)
+        text.addWidget(label)
+        if spec_["key"] in SWITCH_HELP:
+            note = QLabel(SWITCH_HELP[spec_["key"]])
+            note.setObjectName("muted")
+            note.setWordWrap(True)
+            text.addWidget(note)
+        row.addLayout(text, 1)
         widget.setFixedWidth(52)
         row.addWidget(widget)
-        grid.addWidget(tile, switches // 2, switches % 2)
+        grid.addWidget(tile, switches, 0)
         switches += 1
     grid.setColumnStretch(0, 1)
-    grid.setColumnStretch(1, 1)
     layout.addLayout(grid)
     layout.addLayout(form)
     return card
@@ -481,7 +537,7 @@ def nav_icon(code, fallback):
     pixmap.fill(Qt.transparent)
     painter = QPainter(pixmap)
     painter.setRenderHint(QPainter.TextAntialiasing)
-    painter.setPen(QColor(COLORS["text"]))
+    painter.setPen(QColor(COLORS["muted"]))
     font = painter.font()
     glyph = fallback
     families = QFontDatabase.families()
@@ -505,7 +561,10 @@ def use_dark_title_bar(window):
         dwm = ctypes.windll.dwmapi
         handle = ctypes.c_void_p(int(window.winId()))
         # 20 = dark mode, 35 = caption color (0x00BBGGRR, Windows 11).
-        for attribute, value in ((20, 1), (35, 0x00202020)):
+        color = QColor(COLORS["surface"])
+        bgr = color.red() | color.green() << 8 | color.blue() << 16
+        dark = int(color.lightness() < 128)
+        for attribute, value in ((20, dark), (35, bgr)):
             number = ctypes.c_int(value)
             dwm.DwmSetWindowAttribute(
                 handle, attribute, ctypes.byref(number), ctypes.sizeof(number)
@@ -572,10 +631,10 @@ class SettingsApp(QMainWindow):
         super().__init__()
         self.setWindowTitle("Lyrical Settings")
         available = QApplication.primaryScreen().availableGeometry()
-        self.resize(1080, min(860, available.height() - 50))
-        self.setMinimumSize(860, 620)
-        self.setStyleSheet(STYLESHEET)
-
+        self.resize(min(1120, available.width() - 40),
+                    min(860, available.height() - 50))
+        self.setMinimumSize(880, 620)
+        
         try:
             self.data = settings.load()
         except Exception as error:
@@ -592,56 +651,98 @@ class SettingsApp(QMainWindow):
         self._save_timer.setInterval(300)
         self._save_timer.timeout.connect(self.save_settings)
 
+        self._apply_theme(self.data.get("settings_theme", "dark"))
         self._build_ui()
+
+    def _apply_theme(self, name):
+        self.theme = "light" if name == "light" else "dark"
+        use_theme(self.theme)
+        self.setStyleSheet(build_stylesheet())
+
+    def _toggle_theme(self):
+        self._apply_theme("light" if self.theme == "dark" else "dark")
+        self.data["settings_theme"] = self.theme
+        self.theme_button.setText(self._theme_label())
+        self.badge.setPixmap(app_badge())
+        for item, page in zip(self.nav_items, PAGES):
+            item.setIcon(nav_icon(page[2], page[3]))
+        use_dark_title_bar(self)
+        self._refresh()
+        self.save_settings()
+
+    def _theme_label(self):
+        return "☀  Light mode" if self.theme == "dark" else "☾  Dark mode"
 
     def _build_ui(self):
         central = QWidget()
         central.setObjectName("settingsRoot")
         self.setCentralWidget(central)
         root = QVBoxLayout(central)
-        root.setContentsMargins(
-            SPACING["xl"], SPACING["lg"], SPACING["xl"], SPACING["lg"]
-        )
-        root.setSpacing(SPACING["lg"])
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+
+        header = QFrame()
+        header.setObjectName("header")
+        top = QHBoxLayout(header)
+        top.setContentsMargins(SPACING["xl"], SPACING["md"], SPACING["xl"], SPACING["md"])
+        top.setSpacing(SPACING["md"])
+        self.badge = QLabel()
+        self.badge.setPixmap(app_badge())
+        self.badge.setScaledContents(True)
+        self.badge.setFixedSize(32, 32)
+        top.addWidget(self.badge)
+        name = QLabel("Lyrical 1.1")
+        name.setObjectName("appName")
+        top.addWidget(name)
+        subtitle = QLabel("Settings")
+        subtitle.setObjectName("muted")
+        top.addWidget(subtitle)
+        self.status = QLabel("Saved automatically")
+        self.status.setObjectName("chip")
+        top.addSpacing(SPACING["sm"])
+        top.addWidget(self.status)
+        top.addStretch()
+        self.theme_button = QPushButton(self._theme_label())
+        self.theme_button.setCursor(Qt.PointingHandCursor)
+        self.theme_button.clicked.connect(self._toggle_theme)
+        top.addWidget(self.theme_button)
+        root.addWidget(header)
 
         split = QHBoxLayout()
-        split.setSpacing(SPACING["lg"])
+        split.setSpacing(0)
+        root.addLayout(split, stretch=1)
 
-        self.sidebar = QListWidget()
-        self.sidebar.setObjectName("settingsNavigation")
-        self.sidebar.setSpacing(1)
-        self.sidebar.setIconSize(QSize(20, 20))
-        navigation = [
-            ("General", 0xE713, "⚙"),
-            ("Music Island", 0xEC4F, "♪"),
-            ("Clock Island", 0xE917, "◷"),
-            ("System Island", 0xE7F4, "◧"),
-            ("Shortcuts Island", 0xE71D, "▦"),
-            ("Clipboard Island", 0xE77F, "❐"),
-            ("Media Players", 0xE768, "▶"),
-            ("Advanced", 0xE90F, "⋯"),
-            ("About", 0xE946, "ⓘ"),
-        ]
-        for label, code, fallback in navigation:
-            self.sidebar.addItem(QListWidgetItem(nav_icon(code, fallback), label))
-        self.sidebar.currentRowChanged.connect(self._switch_page)
-        pane = QVBoxLayout()
-        pane.setSpacing(SPACING["sm"])
-        name = QLabel("Lyrical Settings")
-        name.setObjectName("appName")
+        side = QFrame()
+        side.setObjectName("sidePane")
+        side.setFixedWidth(230)
+        pane = QVBoxLayout(side)
+        pane.setContentsMargins(SPACING["md"], SPACING["md"], SPACING["md"], SPACING["md"])
         self.search = QLineEdit()
         self.search.setPlaceholderText("Find a setting")
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(self._filter_pages)
         self.search.returnPressed.connect(self._open_first_match)
-        holder = QWidget()
-        holder.setFixedWidth(220)
-        holder.setLayout(pane)
-        pane.setContentsMargins(0, 0, 0, 0)
-        pane.addWidget(name)
         pane.addWidget(self.search)
+        self.sidebar = QListWidget()
+        self.sidebar.setObjectName("settingsNavigation")
+        self.sidebar.setIconSize(QSize(18, 18))
+        self.nav_items = []
+        self.nav_headers = {}
+        for index, (section, label, code, fallback, _) in enumerate(PAGES):
+            if section not in self.nav_headers:
+                heading = QListWidgetItem(section)
+                heading.setFlags(Qt.NoItemFlags)
+                self.sidebar.addItem(heading)
+                self.nav_headers[section] = heading
+            item = QListWidgetItem(nav_icon(code, fallback), label)
+            item.setData(Qt.UserRole, index)
+            self.sidebar.addItem(item)
+            self.nav_items.append(item)
+        self.sidebar.currentItemChanged.connect(
+            lambda item, _=None: item and self._switch_page(item.data(Qt.UserRole))
+        )
         pane.addWidget(self.sidebar, stretch=1)
-        split.addWidget(holder)
+        split.addWidget(side)
 
         self.stack = QStackedWidget()
 
@@ -666,31 +767,34 @@ class SettingsApp(QMainWindow):
         ):
             self.stack.addWidget(page)
 
-        self.preview = LivePreview()
         column = QVBoxLayout()
-        column.setSpacing(SPACING["md"])
+        column.setContentsMargins(SPACING["md"], SPACING["lg"], SPACING["sm"], 0)
+        column.setSpacing(SPACING["xs"])
         self.page_title = QLabel()
         self.page_title.setObjectName("pageTitle")
-        column.addWidget(self.page_title)
-        column.addWidget(self.preview, alignment=Qt.AlignHCenter)
+        self.page_note = QLabel()
+        self.page_note.setObjectName("muted")
+        self.page_note.setWordWrap(True)
+        rule = QFrame()
+        rule.setObjectName("rule")
+        rule.setFixedHeight(1)
+        for widget in (self.page_title, self.page_note):
+            widget.setContentsMargins(SPACING["md"], 0, 0, 0)
+            column.addWidget(widget)
+        column.addSpacing(SPACING["sm"])
+        column.addWidget(rule)
+        column.addSpacing(SPACING["sm"])
+        self.preview = LivePreview()
+        holder = QHBoxLayout()
+        holder.setContentsMargins(SPACING["md"], 0, SPACING["md"], 0)
+        holder.addWidget(self.preview)
+        column.addLayout(holder)
         column.addWidget(self.stack, stretch=1)
         split.addLayout(column, stretch=1)
-        root.addLayout(split, stretch=1)
-
-        bar = QHBoxLayout()
-        bar.setSpacing(SPACING["md"])
-        self.status = QLabel("Changes are saved automatically.")
-        self.status.setObjectName("muted")
-        bar.addWidget(self.status)
-        bar.addStretch()
-        btn_close = QPushButton("Close")
-        btn_close.clicked.connect(self.close)
-        bar.addWidget(btn_close)
-        root.addLayout(bar)
 
         self.baseline = self.collect_values()
         self._connect_immediate_apply()
-        self.sidebar.setCurrentRow(0)
+        self.sidebar.setCurrentItem(self.nav_items[0])
         self._refresh()
 
     def _refresh(self, *args):
@@ -757,6 +861,8 @@ class SettingsApp(QMainWindow):
         form.setHorizontalSpacing(SPACING["xl"])
         form.setVerticalSpacing(SPACING["md"])
         build_form_fn(form)
+        for label in page.findChildren(QLabel):
+            label.setWordWrap(True)
         scroll.setWidget(page)
         return scroll
 
@@ -833,8 +939,7 @@ class SettingsApp(QMainWindow):
                 ]
 
                 groups = (
-                    ("Island", ["enabled"]),
-                    ("Closed size", size_keys),
+                    ("Island and closed size", ["enabled", *size_keys]),
                     ("Options", option_keys),
                     ("Appearance", [
                         key for key in spec_by_key if key in appearance_keys
@@ -928,7 +1033,7 @@ class SettingsApp(QMainWindow):
                 "A Windows desktop app for live lyrics, media playback, "
                 "and compact system islands."
             ))
-            app_layout.addWidget(QLabel("Development build"))
+            app_layout.addWidget(QLabel("Version 1.1.0"))
             form.addRow(app_card)
 
             details_card = QGroupBox("Details")
@@ -995,6 +1100,7 @@ class SettingsApp(QMainWindow):
         self.data = settings.load()
         self.widgets = {}
         self.island_widgets = {}
+        self._apply_theme(self.data.get("settings_theme", "dark"))
         self._build_ui()
         self._reset_pending = False
         self.status.setText("Settings restored to defaults.")
@@ -1002,7 +1108,7 @@ class SettingsApp(QMainWindow):
 
     def _page_text(self, index):
         page = self.stack.widget(index)
-        words = [self.sidebar.item(index).text()]
+        words = [PAGES[index][1], PAGES[index][4]]
         words += [label.text() for label in page.findChildren(QLabel)]
         words += [box.title() for box in page.findChildren(QGroupBox)]
         words += [child.accessibleName() for child in page.findChildren(QWidget)]
@@ -1010,13 +1116,19 @@ class SettingsApp(QMainWindow):
 
     def _filter_pages(self, text):
         wanted = text.strip().lower()
-        for index in range(self.sidebar.count()):
-            self.sidebar.item(index).setHidden(wanted not in self._page_text(index))
+        shown = set()
+        for index, item in enumerate(self.nav_items):
+            match = wanted in self._page_text(index)
+            item.setHidden(not match)
+            if match:
+                shown.add(PAGES[index][0])
+        for section, heading in self.nav_headers.items():
+            heading.setHidden(section not in shown)
 
     def _open_first_match(self):
-        for index in range(self.sidebar.count()):
-            if not self.sidebar.item(index).isHidden():
-                self.sidebar.setCurrentRow(index)
+        for item in self.nav_items:
+            if not item.isHidden():
+                self.sidebar.setCurrentItem(item)
                 return
 
     def showEvent(self, event):
@@ -1025,19 +1137,18 @@ class SettingsApp(QMainWindow):
 
     def _switch_page(self, index):
         self.stack.setCurrentIndex(index)
-        if index >= 0:
-            self.page_title.setText(self.sidebar.item(index).text())
-        kinds = {1: "music", 2: "clock", 3: "system", 4: "shortcuts", 5: "clipboard"}
-        if index in kinds:
+        self.page_title.setText(PAGES[index][1])
+        self.page_note.setText(PAGES[index][4])
+        if index in ISLAND_PAGES:
             selected = next(
                 (i.get("id") for i in self.data.get("islands", [])
-                 if i.get("type") == kinds[index]),
+                 if i.get("type") == ISLAND_PAGES[index]),
                 None,
             )
             self.preview.set_mode("islands", selected)
         else:
-            self.preview.set_mode("lyrics")
-        self.preview.setVisible(index not in (6, 7, 8))
+            self.preview.set_mode("lyrics" if index == 0 else "idle")
+        self.preview.setVisible(index < 6)
 
     def collect_values(self):
         result = copy.deepcopy(self.data)

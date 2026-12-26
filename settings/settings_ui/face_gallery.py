@@ -32,7 +32,7 @@ class FaceCard(QAbstractButton):
         self.setCheckable(True)
         self.setAutoExclusive(True)
         self.setCursor(Qt.PointingHandCursor)
-        self.setMinimumSize(150, 122)
+        self.setMinimumSize(116, 104)
 
     def paintEvent(self, event):
         painter = QPainter(self)
@@ -50,7 +50,7 @@ class FaceCard(QAbstractButton):
         )
         pixmap = render_face(self.face, self.color)
         painter.drawPixmap(target, pixmap, QRectF(pixmap.rect()))
-        painter.setPen(QColor(COLORS["text"]))
+        painter.setPen(QColor("#ffffff"))
         painter.drawText(
             card.adjusted(0, 0, 0, -5), Qt.AlignHCenter | Qt.AlignBottom, self.text()
         )

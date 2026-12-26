@@ -4,7 +4,7 @@
 
 Lyrical adds small pills to the top of your screen that open when you hover over them, giving quick access to music, the time, system controls, your apps and your clipboard. A separate floating box shows the lyrics of the song you're playing.
 
-**Version 1.0**
+**Version 1.1.0**
 
 ---
 

@@ -2,12 +2,11 @@
 
 from PySide6.QtCore import QElapsedTimer, QRectF, Qt, QTime, QTimer
 from PySide6.QtGui import (
-    QColor, QFont, QLinearGradient, QPainter, QPainterPath,
+    QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen,
 )
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QPushButton, QWidget
 
 from core.base import HEIGHT, SPEEDS, WIDTH
-from core.layout import closed_row
 from .face_gallery import FACE_H, FACE_W, render_face
 from .theme import COLORS
 
@@ -51,8 +50,10 @@ def draw_icon(painter, rect, kind, color):
 
 
 def draw_desktop_icons(painter, area, height):
-    """A single column of icons down the left side of the desktop."""
-    cell = (height - 12) / len(DESKTOP_ICONS)
+    """A single column of icons at the lower left of the desktop."""
+    used = min(height, 250.0)
+    area = area.translated(0, height - used)
+    cell = (used - 12) / len(DESKTOP_ICONS)
     size = min(32.0, cell * 0.55)
     width = max(size * 2.4, 12.0)
     for index, (label, kind, color) in enumerate(DESKTOP_ICONS):
@@ -90,14 +91,15 @@ def draw_taskbar(painter, area, height):
                      QTime.currentTime().toString("h:mm AP"))
 
 
-def draw_desktop(painter, area, radius, taskbar):
+def draw_desktop(painter, area, radius, taskbar, icons=True):
     """A solid wallpaper, desktop icons and a Windows taskbar."""
     clip = QPainterPath()
     clip.addRoundedRect(area, radius, radius)
     painter.save()
     painter.setClipPath(clip)
     painter.fillRect(area, QColor(DESKTOP_COLOR))
-    draw_desktop_icons(painter, area, area.height() - taskbar)
+    if icons:
+        draw_desktop_icons(painter, area, area.height() - taskbar)
     draw_taskbar(painter, area, taskbar)
     painter.restore()
 
@@ -152,7 +154,7 @@ def mix(now, target, amount=0.2):
 class LivePreview(QWidget):
     def __init__(self):
         super().__init__()
-        self.setFixedSize(560, 315)
+        self.setFixedHeight(280)
         self.setMouseTracking(True)
         self.data = {}
         self.mode = "lyrics"
@@ -188,6 +190,7 @@ class LivePreview(QWidget):
 
     def set_mode(self, mode, selected=None):
         self.mode, self.selected = mode, selected
+        self.states = {}
         for button in (self.open_button, self.play_button):
             button.setVisible(mode == "islands")
             button.setChecked(False)
@@ -233,35 +236,39 @@ class LivePreview(QWidget):
         return QApplication.primaryScreen().availableGeometry()
 
     def _scale(self):
-        return min((self.width() - 16) / self._screen().width(),
-                   (self.height() - 16 - TASKBAR_HEIGHT) / 400)
+        """Fit the shown island to the panel, never larger than real size."""
+        widest = max(
+            (max(s["ow"], s["cw"]) for s in self.states.values()), default=360
+        )
+        tallest = max(
+            (s["oh"] + s["gap"] for s in self.states.values()), default=200
+        )
+        return min(1.0, (self.width() - 24) / widest,
+                   (self.height() - TASKBAR_HEIGHT - 50) / tallest)
 
     def _targets(self):
-        """Where every island is heading, in real screen pixels."""
+        """Where the selected island is heading, in real screen pixels."""
+        if self.mode != "islands":
+            return {}
         islands = self.data.get("islands", [])
-        active = [c for c in islands if c.get("enabled", True)]
-        row = closed_row(
-            [(c.get("position", "center"), c.get("type"),
-              max(1, int(c.get("closed_width", 160)))) for c in active],
-            0, self._screen().width(),
-        )
-        placed = {c["id"]: slot for c, slot in zip(active, row)}
         music_radius = next(
             (c.get("radius", 36) for c in islands if c.get("type") == "music"), 36
         )
         result = {}
         for cfg in islands:
-            left, width = placed.get(cfg["id"], (None, None))
+            if cfg.get("id") != self.selected:
+                continue
             w, h = open_size(cfg)
             top, bottom = island_colors(cfg)
-            if left is None:
-                top.setAlpha(0)
-                bottom.setAlpha(0)
+            if not cfg.get("enabled", True):  # dimmed while turned off
+                top.setAlpha(top.alpha() // 3)
+                bottom.setAlpha(bottom.alpha() // 3)
             radius = cfg.get("radius", 36)
             result[cfg["id"]] = {
                 "cfg": cfg,
-                "center": None if left is None else left + width / 2,
-                "cw": width, "ch": cfg.get("closed_height", 8), "ow": w, "oh": h,
+                "center": self._screen().width() / 2,
+                "cw": max(1, int(cfg.get("closed_width", 160))),
+                "ch": cfg.get("closed_height", 8), "ow": w, "oh": h,
                 "gap": cfg.get("top_gap", 0), "radius": radius,
                 "open_radius": radius if cfg.get("type") == "music" else music_radius,
                 "top": top, "bottom": bottom,
@@ -290,8 +297,6 @@ class LivePreview(QWidget):
             state = self.states.get(key)
             if state is None:
                 state = dict(goal, expand=0.0)
-                state["center"] = goal["center"] or self._screen().width() / 2
-                state["cw"] = goal["cw"] or goal["cfg"].get("closed_width", 160)
                 self.states[key] = state
             state["cfg"] = goal["cfg"]
             for name in ("center", "cw", "ch", "ow", "oh", "gap", "radius", "open_radius"):
@@ -308,9 +313,7 @@ class LivePreview(QWidget):
                 other["expand"] > 0
                 for other_key, other in self.states.items() if other_key != key
             )
-            target = 1.0 if (
-                key == wanted and goal["center"] is not None and not busy
-            ) else 0.0
+            target = 1.0 if key == wanted and not busy else 0.0
             if state["expand"] != target:
                 speed = SPEEDS.get(goal["cfg"].get("speed", "normal"), 0.22)
                 state["expand"] += (target - state["expand"]) * speed
@@ -341,34 +344,31 @@ class LivePreview(QWidget):
             | QPainter.SmoothPixmapTransform
         )
         frame = QRectF(self.rect()).adjusted(1, 1, -1, -1)
-        if self.mode == "lyrics":
-            painter.setPen(Qt.NoPen)
-            painter.setBrush(QColor(COLORS["surface"]))
-            painter.drawRoundedRect(frame, 12, 12)
-        else:
-            draw_desktop(painter, frame, 8, TASKBAR_HEIGHT)
+        draw_desktop(painter, frame, 14, TASKBAR_HEIGHT, self.mode != "lyrics")
         if self.mode == "lyrics":
             self._paint_lyrics(painter)
-        else:
+        elif self.mode == "islands":
             self._paint_islands(painter)
+        else:
+            self._caption(painter, "Open an island page\nto preview that island")
 
     def _caption(self, painter, text):
         painter.setFont(QFont("Segoe UI", 8))
-        width = min(painter.fontMetrics().horizontalAdvance(text) + 16,
-                    self.width() - 290)
-        pill = QRectF(100, self.height() - TASKBAR_HEIGHT - 30, width, 22)
+        area = QRectF(110, self.height() - TASKBAR_HEIGHT - 42, self.width() - 290, 36)
+        bounds = painter.fontMetrics().boundingRect(
+            area.toRect(), Qt.AlignCenter, text
+        )
         painter.setPen(Qt.NoPen)
         painter.setBrush(QColor(0, 0, 0, 160))
-        painter.drawRoundedRect(pill, 6, 6)
+        painter.drawRoundedRect(QRectF(bounds).adjusted(-10, -5, 10, 5), 8, 8)
         painter.setPen(QColor("#ffffff"))
-        painter.drawText(pill.adjusted(8, 0, -8, 0),
-                         Qt.AlignLeft | Qt.AlignVCenter, text)
+        painter.drawText(area, Qt.AlignCenter, text)
 
     def _paint_islands(self, painter):
         scale = self._scale()
         screen_w = self._screen().width()
         left = (self.width() - screen_w * scale) / 2
-        note = "Top of your screen · hover an island to open it"
+        note = "Hover the island to open it"
         order = sorted(self.states.items(), key=lambda item: item[1]["expand"])
         for key, s in order:
             e = s["expand"]
@@ -397,10 +397,13 @@ class LivePreview(QWidget):
             painter.setClipRect(QRectF(0, 8, self.width(), self.height()))
             painter.fillPath(path, gradient)
             painter.restore()
-            if key == self.selected and s["top"].alpha():
-                note = (f"Closed {int(s['cfg'].get('closed_width', 160))} × "
-                        f"{int(s['cfg'].get('closed_height', 8))} px · "
-                        f"open {int(s['ow'])} × {int(s['oh'])} px")
+            if key == self.selected:
+                cfg = s["cfg"]
+                state = (f"Position: {cfg.get('position', 'center')}"
+                         if cfg.get("enabled", True) else "Island is turned off")
+                note = (f"Closed {int(cfg.get('closed_width', 160))} × "
+                        f"{int(cfg.get('closed_height', 8))} px · "
+                        f"open {int(s['ow'])} × {int(s['oh'])} px\n{state}")
             content = max(0.0, (e - 0.55) / 0.45)
             if content and s["top"].alpha():
                 painter.save()
@@ -459,17 +462,22 @@ class LivePreview(QWidget):
         screen = self._screen()
         w, h = d.get("box_width", 900), d.get("box_height", 140)
         k = min(self.width() * 0.3 / screen.width(), 150 / screen.height())
-        mini = QRectF(16, 24, screen.width() * k, screen.height() * k)
-        draw_desktop(painter, mini, 4, max(5.0, mini.height() * 0.07))
+        mini = QRectF(20, 30, screen.width() * k, screen.height() * k)
+        painter.setPen(QPen(QColor("#ffffff"), 1))
+        painter.setBrush(Qt.NoBrush)
+        painter.drawRoundedRect(mini.adjusted(-2, -2, 2, 2), 6, 6)
+        draw_desktop(painter, mini, 4, max(5.0, mini.height() * 0.07), False)
         if not d.get("box_enabled", True):
             self._caption(painter, "Lyrics box is off")
             return
+        painter.setPen(Qt.NoPen)
         if self.box_pos:
             painter.setBrush(QColor(COLORS["accent"]))
-            painter.drawRect(QRectF(mini.left() + self.box_pos[0] * k,
-                                    mini.top() + self.box_pos[1] * k, w * k, h * k))
+            marker = QRectF(mini.left() + self.box_pos[0] * k,
+                            mini.top() + self.box_pos[1] * k, w * k, h * k)
+            painter.drawRect(marker.intersected(mini))
         area = QRectF(mini.right() + 20, 16, self.width() - mini.right() - 36,
-                      self.height() - 48)
+                      self.height() - TASKBAR_HEIGHT - 70)
         fit = min(1.0, area.width() / max(1, w), area.height() / max(1, h))
         box = QRectF(0, 0, w * fit, h * fit)
         box.moveCenter(area.center())
