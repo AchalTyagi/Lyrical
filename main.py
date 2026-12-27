@@ -163,8 +163,9 @@ async def watch(bridge):
     loop = asyncio.get_running_loop()
     command_queue = asyncio.Queue()
     asyncio.create_task(process_commands(command_queue))
+    playing = False
     while True:
-        await asyncio.sleep(0.05)
+        await asyncio.sleep(0.1 if playing else 0.25)
         try:
             config.changed()
             if config.data["lyrics_language"] != language:
@@ -172,6 +173,7 @@ async def watch(bridge):
 
             session = pick_session(manager, config.data)
             if session is None:
+                playing = False
                 run_commands(None, bridge, command_queue)
                 bridge.text.emit("Nothing is playing")
                 bridge.state.emit(None)
@@ -181,7 +183,7 @@ async def watch(bridge):
             info = await session.try_get_media_properties_async()
             request_key = (info.artist, info.title, language)
             changed = request_key != lyric_request
-            if tick % 40 == 0 or changed:
+            if tick % 20 == 0 or changed:
                 data = await read_cover_bytes(info)
                 if data:
                     colors = cover_colors(data)
@@ -252,6 +254,7 @@ async def watch(bridge):
             bridge.text.emit(current)
 
             timeline = session.get_timeline_properties()
+            playing = session.get_playback_info().playback_status == Status.PLAYING
             bridge.state.emit(
                 {
                     "title": info.title,
@@ -260,7 +263,7 @@ async def watch(bridge):
                     "source_app_user_model_id": session.source_app_user_model_id,
                     "position": position,
                     "duration": (timeline.end_time - timeline.start_time).total_seconds(),
-                    "playing": session.get_playback_info().playback_status == Status.PLAYING,
+                    "playing": playing,
                 }
             )
         except asyncio.CancelledError:
@@ -326,10 +329,17 @@ class LyricsBox(QWidget):
     def animate(self):
         if self.config.changed():
             self.apply_settings()
+        before = (self.fade, self.top, self.bottom)
         self.fade = min(1.0, self.fade + 0.045)
         self.top = self.blend(self.top, self.target_top)
         self.bottom = self.blend(self.bottom, self.target_bottom)
-        self.update()
+        # Repaint only while something is changing, and check less often when idle.
+        busy = (self.fade, self.top, self.bottom) != before
+        if busy:
+            self.update()
+        interval = 16 if busy else 100
+        if self.timer.interval() != interval:
+            self.timer.setInterval(interval)
 
     def blend(self, now, target):
         def step(a, b):
@@ -405,6 +415,7 @@ class LyricsBox(QWidget):
         self.resize(data["box_width"], data["box_height"])
         self.apply_click_through(data["click_through"])
         self.place()
+        self.update()
 
         if not data["box_enabled"]:
             self._set_visibility(False)

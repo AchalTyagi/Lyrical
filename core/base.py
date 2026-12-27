@@ -356,8 +356,21 @@ class BaseIsland(QWidget):
         elif redraw:
             self.update()
 
-        if hasattr(self, 'sound') and self.sound is not None:
-            self.sound.step()
+        sound = getattr(self, 'sound', None)
+        if sound is not None:
+            sound.step()
+
+        # 60 fps only while animating; slower when the island is just waiting.
+        if redraw or self.is_open or self.expand != target or (
+            (self.cur_w, self.cur_h) != (goal_w, goal_h)
+        ):
+            interval = 16
+        elif sound is not None and sound.active:
+            interval = 16
+        else:
+            interval = 50
+        if self.timer.interval() != interval:
+            self.timer.setInterval(interval)
 
     def paintEvent(self, event):
         """Draw the island's translucent rounded gradient pill."""

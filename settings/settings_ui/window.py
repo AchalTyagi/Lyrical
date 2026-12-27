@@ -1033,7 +1033,7 @@ class SettingsApp(QMainWindow):
                 "A Windows desktop app for live lyrics, media playback, "
                 "and compact system islands."
             ))
-            app_layout.addWidget(QLabel("Version 1.1.0"))
+            app_layout.addWidget(QLabel("Version 1.1.1"))
             form.addRow(app_card)
 
             details_card = QGroupBox("Details")

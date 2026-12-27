@@ -18,9 +18,13 @@ class SoundBars(QWidget):
         self.active = False
 
     def step(self):
-        """Advance the sine-wave animation one frame."""
-        self.phase += 0.35
-        self.update()
+        """Advance the sine-wave animation one frame, only while playing."""
+        if self.active:
+            self.phase += 0.35
+            self.update()
+        elif self.phase:
+            self.phase = 0.0
+            self.update()  # one last repaint to show the resting bars
 
     def paintEvent(self, event):
         painter = QPainter(self)

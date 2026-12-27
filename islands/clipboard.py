@@ -160,7 +160,6 @@ class _ClipboardRow(QWidget):
 
         label = QLabel(text)
         label.setWordWrap(True)
-        label.setTextInteractionFlags(Qt.TextSelectableByMouse)
         label.setStyleSheet(f"color: {text_color}; background: transparent;")
         layout.addWidget(label, 1)
 
@@ -178,6 +177,13 @@ class _ClipboardRow(QWidget):
             "QToolButton:hover { background: rgba(255,90,90,90); }"
         )
         layout.addWidget(delete_button)
+
+        self.setObjectName("clipRow")
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        self.setStyleSheet(
+            "#clipRow { border-radius: 8px; }"
+            "#clipRow:hover { background: rgba(255, 255, 255, 40); }"
+        )
 
     def enterEvent(self, event):
         if self.hover_preview is not None:

@@ -233,7 +233,7 @@ class ClockFaceWidget(QWidget):
         painter.drawLine(center, minute_end)
 
         painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor("#62B56A"))
+        painter.setBrush(QColor("#FF0000"))
         dot_radius = max(5, radius * 0.08)
         second_angle = math.tau * now.second / 60 - math.pi / 2
         dot = QPointF(
