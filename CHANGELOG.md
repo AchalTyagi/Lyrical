@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.2.0
+
+### Added
+- Control Center tile grid with an edit mode to move and resize tiles
+- Quick tiles for mic mute, stay awake, dark mode, snip, lock, project, Task Manager and Windows Settings
+- Cells battery icon with charging, energy saver and low states
+
+### Changed
+- New Control Center layout with circle, pill and square tiles
+- Accent ring and animation on active tiles
+- Narrower Control Center panel
+- Clipboard image preview opens only from the thumbnail
+
 ## 1.1.1
 
 ### Changed

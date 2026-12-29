@@ -22,7 +22,6 @@ CLOCK_FACE_NAMES = (
 
 
 class ClockFaceWidget(QWidget):
-    """Paint the selected clock face inside its parent island."""
 
     def __init__(self, parent, face, color):
         super().__init__(parent)
@@ -61,12 +60,14 @@ class ClockFaceWidget(QWidget):
         else:
             self._draw_digital(painter, now.strftime("%H %M"), 52)
 
+#DIGITAL
     def _draw_digital(self, painter, text, size):
         font_size = min(size, max(16, int(self.height() * 0.42)))
         painter.setPen(self.color)
         painter.setFont(QFont("Times New Roman", font_size, QFont.Bold))
         painter.drawText(self.rect(), Qt.AlignCenter, text)
 
+#DATE
     def _draw_date(self, painter, now):
         rect = self.rect()
         painter.setPen(self.color)
@@ -91,7 +92,7 @@ class ClockFaceWidget(QWidget):
             Qt.AlignCenter,
             now.strftime("%A  |  %B %d"),
         )
-
+#FLIP
     def _draw_flip(self, painter, now):
         digits = now.strftime("%H%M")
         card_width = min(48, max(34, (self.width() - 64) // 4))
@@ -137,6 +138,7 @@ class ClockFaceWidget(QWidget):
             ":",
         )
 
+#BINARY
     def _draw_binary(self, painter, now):
         values = (now.hour, now.minute, now.second)
         labels = ("HR", "MIN", "SEC")
@@ -169,7 +171,7 @@ class ClockFaceWidget(QWidget):
                     radius,
                     radius,
                 )
-
+#NEON
     def _draw_neon(self, painter, now):
         rect = self.rect().adjusted(12, 12, -12, -12)
         text = now.strftime("%H:%M")
@@ -187,6 +189,7 @@ class ClockFaceWidget(QWidget):
         painter.setFont(font)
         painter.drawText(rect, Qt.AlignCenter, text)
 
+#PASTEL
     def _draw_pastel(self, painter, now):
         width, height = self.width(), self.height()
         cx, cy = width / 2.0, height / 2.0
@@ -246,6 +249,7 @@ class ClockFaceWidget(QWidget):
         painter.drawEllipse(center, max(4, radius * 0.06),
                             max(4, radius * 0.06))
 
+#ANALOG
     def _draw_analog(self, painter, now):
         width, height = self.width(), self.height()
         cx, cy = width / 2.0, height / 2.0

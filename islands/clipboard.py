@@ -112,7 +112,19 @@ class _ClipboardThumbnail(QWidget):
     def __init__(self, pixmap):
         super().__init__()
         self.pixmap = pixmap
+        self.hover_enter = None
+        self.hover_leave = None
         self.setFixedSize(88, 80)
+
+    def enterEvent(self, event):
+        if self.hover_enter is not None:
+            self.hover_enter()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        if self.hover_leave is not None:
+            self.hover_leave()
+        super().leaveEvent(event)
 
     def paintEvent(self, event):
         painter = QPainter(self)
@@ -156,6 +168,8 @@ class _ClipboardRow(QWidget):
 
         if icon is not None:
             preview = _ClipboardThumbnail(icon)
+            preview.hover_enter = self._schedule_preview
+            preview.hover_leave = self._cancel_preview
             layout.addWidget(preview)
 
         label = QLabel(text)
@@ -185,18 +199,21 @@ class _ClipboardRow(QWidget):
             "#clipRow:hover { background: rgba(255, 255, 255, 40); }"
         )
 
-    def enterEvent(self, event):
+    def _schedule_preview(self):
         if self.hover_preview is not None:
             self.preview_anchor = self.mapToGlobal(
                 QPoint(self.width(), self.height() // 2)
             )
             self.hover_timer.start(160)
-        super().enterEvent(event)
 
-    def leaveEvent(self, event):
+    def _cancel_preview(self):
         self.hover_timer.stop()
         if self.hover_preview is not None:
             self.hover_preview.hide_preview()
+
+    def leaveEvent(self, event):
+        # Also covers the row vanishing without a thumbnail leave event
+        self._cancel_preview()
         super().leaveEvent(event)
 
 

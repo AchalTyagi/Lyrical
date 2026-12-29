@@ -7,14 +7,31 @@ from PySide6.QtCore import (
 )
 import threading
 
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import QLabel, QPushButton, QWidget
 
+from core import quick_actions
 from core.logging_config import get_logger
+from islands import control_grid as grid
+from settings import settings
+from widgets.battery_cells import cells_pixmap
 from core.base import BaseIsland, WIDTH
 from core.icons import make_icon
 from core.controls import toggle_wifi, toggle_bluetooth, set_mute, get_mute, get_wifi_state, get_wifi_connection_name, get_bluetooth_state, get_volume, set_volume, get_brightness, set_brightness, get_battery_status, get_wifi_network_details
 logger = get_logger(__name__)
+
+TOGGLES = {  # tile name: (read state, change it)
+    "mic": (lambda: quick_actions.mic_muted(), quick_actions.toggle_mic),
+    "awake": (quick_actions.keep_awake, quick_actions.toggle_keep_awake),
+    "dark": (quick_actions.dark_mode, quick_actions.toggle_dark_mode),
+}
+ONE_SHOT = {
+    "screenshot": quick_actions.screenshot,
+    "lock": quick_actions.lock,
+    "project": quick_actions.project,
+    "tasks": quick_actions.task_manager,
+    "winsettings": quick_actions.windows_settings,
+}
 
 
 PANEL_MIN_WIDTH = 360
@@ -154,13 +171,6 @@ class _WifiNameTask(QRunnable):
         self.signals.completed.emit(self.generation, name)
 
 
-def _battery_icon_appearance(status):
-    if status and status.get("available") and status.get("energy_saver"):
-        return "battery", "#ff9f0a"
-    if status and status.get("available") and (status.get("charging") is True or status.get("ac_online") is True):
-        return "battery_charging", "#34c759"
-    return "battery", "#ffffff"
-
 class ControlSlider(QWidget):
 
     valueChanged = Signal(int)
@@ -234,10 +244,23 @@ class ControlSlider(QWidget):
 class SystemIsland(BaseIsland):
 
     def __init__(self, island_id, config):
-        self.content_w = max(config.get("open_width", 340), PANEL_MIN_WIDTH)
+        self.content_w = grid.PANEL_WIDTH
+        self._rings = {}  # name: StateRing
+        self._accent_source = None
         self.show_volume = config.get("volume", True)
         self.show_brightness = config.get("brightness", True)
-        self.content_h = self._content_height(config)
+        self.tile_layout = grid.arrange(config.get(grid.LAYOUT_KEY), grid.visible_tiles(config))
+        self.content_h = grid.panel_height(self.content_w, self.tile_layout)
+        self.tiles = {}
+        self.actions = {}  # name: (button, icon label, title, state)
+        self._shapes = {}  # name: (columns, rows)
+        self._states = {}  # name: True, False or None
+        self.handles = []
+        self.editing = False
+        self.dragging_tile = False
+        self._drag_layout = None
+        self._tile_animations = {}
+        self._applied = None
 
         self.wifi_button = None
         self.bluetooth_button = None
@@ -288,15 +311,20 @@ class SystemIsland(BaseIsland):
 
     def tick(self):
         was_open = self.is_open
+        if self.dragging_tile:
+            self.away = 0  # do not close while a tile is being dragged
         super().tick()
+        if self.is_open and self.target_top.name() != self._accent_source:
+            self._accent_source = self.target_top.name()
+            for name in list(self._shapes):
+                self._paint_tile(name)
+        if was_open and not self.is_open and self.editing:
+            self._set_editing(False)
         if self.is_open and not was_open:
             self._refresh_slider_values()
+            self._refresh_actions()
         elif was_open and not self.is_open and self.network_details is not None:
             self._close_wifi_details()
-
-    @staticmethod
-    def _content_height(config):
-        return max(config.get("open_height", 140), PANEL_MIN_HEIGHT)
 
     def build(self):
 
@@ -321,7 +349,17 @@ class SystemIsland(BaseIsland):
             }
         """)
 
+        self.edit_button = QPushButton("Edit", self.content)
+        self.edit_button.setCursor(Qt.PointingHandCursor)
+        self.edit_button.setFocusPolicy(Qt.NoFocus)
+        self.edit_button.clicked.connect(lambda: self._set_editing(not self.editing))
+        self.edit_button.setStyleSheet(
+            "QPushButton { color: #ffffff; background: #1effffff; border: none; "
+            "border-radius: 11px; } QPushButton:hover { background: #36ffffff; }"
+        )
+
         self._create_controls()
+        self._create_actions()
         self._create_sliders()
         self._create_network_details()
         self._refresh_states()
@@ -397,8 +435,7 @@ class SystemIsland(BaseIsland):
 
         status = get_battery_status()
         charging = status is not None and status["charging"] is True
-        icon_kind, icon_color = _battery_icon_appearance(status)
-        self.battery_icon.setPixmap(make_icon(icon_kind, QColor(icon_color)).pixmap(QSize(88, 88)))
+        self.battery_icon.setPixmap(cells_pixmap(status))
 
         if status is None:
             self.battery_percent.setText("N/A")
@@ -425,14 +462,22 @@ class SystemIsland(BaseIsland):
             self.battery_status.setText(details)
 
     def _create_slider_row(self, label_text, control_name):
-        label = QLabel(label_text, self.content)
+        card = QWidget(self.content)
+        card.setObjectName("slider_card")
+        card.setAttribute(Qt.WA_StyledBackground, True)
+        card.setStyleSheet(
+            "QWidget#slider_card { background-color: #1effffff; "
+            "border: 1px solid #2affffff; border-radius: 18px; }"
+        )
+        self.tiles[control_name] = card
+        label = QLabel(label_text, card)
         label.setFont(QFont("Segoe UI", 10, QFont.DemiBold))
 
-        slider = ControlSlider(self.content, self.text_color or "#ffffff")
+        slider = ControlSlider(card, self.text_color or "#ffffff")
         slider.setToolTip(f"Adjust {label_text.lower()}")
         slider.valueChanged.connect(lambda value, name=control_name: self._slider_changed(name, value))
 
-        value_label = QLabel("N/A", self.content)
+        value_label = QLabel("N/A", card)
         value_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         value_label.setFont(QFont("Segoe UI", 10))
 
@@ -511,34 +556,306 @@ class SystemIsland(BaseIsland):
         QThreadPool.globalInstance().start(task)
 
     def _reposition_sliders(self):
-        if self.battery_card is not None:
-            group_x = self._control_group_x()
-            battery_x = group_x + CONTROL_TILE_WIDTH + BATTERY_GAP
-            self.battery_card.setGeometry(battery_x, CONTROL_TILE_Y, BATTERY_WIDTH, BATTERY_HEIGHT,)
-            card_width = self.battery_card.width()
-            self.battery_icon.setGeometry((card_width - 88) // 2, 24, 88, 88)
-            self.battery_percent.setGeometry(4, 93, card_width - 8, 34)
-            self.battery_status.setGeometry(6, 132, card_width - 12, 18)
+        """Place every tile on the grid and fit its contents to its size."""
+        if self.wifi_button is None or self.battery_card is None:
+            return
+        self.tiles.update(wifi=self.wifi_button, bluetooth=self.bluetooth_button,
+                          battery=self.battery_card,
+                          **{name: parts[0] for name, parts in self.actions.items()})
+        self.tile_layout = grid.arrange(
+            self.config.get(grid.LAYOUT_KEY), grid.visible_tiles(self.config)
+        )
+        for name, tile in self.tiles.items():
+            tile.setVisible(name in self.tile_layout)
+        for name, place in self.tile_layout.items():
+            rect = grid.tile_rect(self.content_w, *place)
+            self.tiles[name].setGeometry(rect)
+            self._fit_tile(name, rect.width(), rect.height(), place[2], place[3])
 
-        if self.brightness_label is not None:
-            self.brightness_label.setVisible(self.show_brightness)
-            self.brightness_slider.setVisible(self.show_brightness)
-            self.brightness_value.setVisible(self.show_brightness)
-            slider_width = min(CONTROL_SLIDER_WIDTH, self.content_w - 48)
-            slider_x = (self.content_w - slider_width) // 2
-            self.brightness_label.setGeometry(slider_x, BRIGHTNESS_LABEL_Y, 110, 20)
-            self.brightness_value.setGeometry(slider_x + slider_width - 48, BRIGHTNESS_LABEL_Y, 48, 20)
-            self.brightness_slider.setGeometry(slider_x, BRIGHTNESS_SLIDER_Y, slider_width, 20)
+        self._set_height(grid.panel_height(self.content_w, self.tile_layout))
+        for handle in self.handles:
+            handle.setGeometry(self.tiles[handle.name].geometry())
+            handle.raise_()
+        self.heading.setGeometry(0, 12, self.content_w, 28)
+        self.edit_button.setGeometry(self.content_w - grid.MARGIN - 52, 15, 52, 22)
+        self.edit_button.show()
 
-        if self.volume_label is not None:
-            self.volume_label.setVisible(self.show_volume)
-            self.volume_slider.setVisible(self.show_volume)
-            self.volume_value.setVisible(self.show_volume)
-            slider_width = min(CONTROL_SLIDER_WIDTH, self.content_w - 48)
-            slider_x = (self.content_w - slider_width) // 2
-            self.volume_label.setGeometry(slider_x, VOLUME_LABEL_Y, 110, 20)
-            self.volume_value.setGeometry(slider_x + slider_width - 48, VOLUME_LABEL_Y, 48, 20)
-            self.volume_slider.setGeometry(slider_x,VOLUME_SLIDER_Y, slider_width,20)
+    def _fit_tile(self, name, width, height, columns, rows):
+        if name in ("volume", "brightness"):
+            label, slider, value = (
+                (self.volume_label, self.volume_slider, self.volume_value)
+                if name == "volume" else
+                (self.brightness_label, self.brightness_slider, self.brightness_value)
+            )
+            top = height // 2 - 24
+            label.setGeometry(12, top + 4, width - 54, 20)
+            value.setGeometry(width - 48, top + 4, 36, 20)
+            slider.setGeometry(12, top + 27, width - 24, 20)
+            for widget in (label, slider, value):
+                widget.show()
+        elif name == "battery":
+            icon, percent, status = self.battery_icon, self.battery_percent, self.battery_status
+            self.battery_icon.setScaledContents(True)
+            self.battery_title.setVisible(rows > 1)
+            status.setVisible(rows > 1)
+            icon.setVisible(True)
+            percent.setFont(QFont("Segoe UI", 20 if rows > 1 else 11, QFont.Bold))
+            if rows > 1:
+                self.battery_title.setGeometry(4, 6, width - 8, 18)
+                icon.setGeometry((width - 90) // 2, 30, 90, 45)
+                percent.setGeometry(4, height - 56, width - 8, 32)
+                status.setGeometry(4, height - 24, width - 8, 18)
+            elif columns > 1:
+                icon.setGeometry(10, (height - 26) // 2, 52, 26)
+                percent.setGeometry(64, 0, width - 70, height)
+            else:  # a circle: cells above the number
+                icon.setGeometry((width - 44) // 2, height // 2 - 22, 44, 22)
+                percent.setGeometry(0, height // 2 + 2, width, 20)
+        else:
+            icon, title, state = self._tile_parts(name)
+            self._shapes[name] = (columns, rows)
+            title.setVisible(columns > 1)
+            state.setVisible(columns > 1)
+            if columns == 1:  # a circle
+                icon.setGeometry(0, 0, width, height)
+            elif rows == 1:  # a pill with a round icon chip
+                chip = height - 16
+                icon.setGeometry(8, 8, chip, chip)
+                title.setGeometry(chip + 16, height // 2 - 19, width - chip - 26, 20)
+                state.setGeometry(chip + 16, height // 2 + 1, width - chip - 26, 18)
+            else:  # a soft square
+                icon.setGeometry(14, 14, 52, 52)
+                title.setGeometry(18, height - 50, width - 28, 20)
+                state.setGeometry(18, height - 30, width - 28, 18)
+            self._paint_tile(name)
+            if self._wifi_connection_name and name == "wifi":
+                self._set_wifi_connection_label(self._wifi_connection_name)
+
+    def _create_actions(self):
+        for name, (label, _, _) in grid.ACTIONS.items():
+            button = QPushButton(self.content)
+            button.setCursor(Qt.PointingHandCursor)
+            button.setFocusPolicy(Qt.NoFocus)
+            button.setToolTip(label)
+            icon, title, state = QLabel(button), QLabel(label, button), QLabel(button)
+            icon.setAlignment(Qt.AlignCenter)
+            title.setFont(QFont("Segoe UI", 9, QFont.DemiBold))
+            state.setFont(QFont("Segoe UI", 8))
+            for part in (icon, title, state):
+                part.setAttribute(Qt.WA_TransparentForMouseEvents)
+            button.clicked.connect(lambda _=False, n=name: self._run_action(n))
+            self.actions[name] = (button, icon, title, state)
+
+    def _run_action(self, name):
+        if name in ONE_SHOT:
+            self.is_open = False  # get out of the way of what opens next
+            ONE_SHOT[name]()
+            return
+        TOGGLES[name][1]()
+        self._refresh_actions()
+
+    def _refresh_actions(self):
+        for name in self.actions:
+            self._states[name] = TOGGLES[name][0]() if name in TOGGLES else False
+            state = self._states[name]
+            if name == "mic":
+                text = "Muted" if state else "On" if state is False else "N/A"
+            elif name in TOGGLES:
+                text = "On" if state else "Off" if state is False else "N/A"
+            else:
+                text = "Open"
+            self.actions[name][3].setText(text)
+            self._paint_tile(name)
+
+    def _tile_parts(self, name):
+        if name in self.actions:
+            return self.actions[name][1:]
+        if name == "wifi":
+            return self.wifi_icon_label, self.wifi_name_label, self.wifi_state_label
+        return (self.bluetooth_icon_label, self.bluetooth_name_label,
+                self.bluetooth_state_label)
+
+    def _paint_tile(self, name):
+        """Colour one tile: circle, pill or square depending on its size."""
+        button = (self.actions[name][0] if name in self.actions else
+                  self.wifi_button if name == "wifi" else self.bluetooth_button)
+        if button is None or name not in self._shapes:
+            return
+        columns, rows = self._shapes[name]
+        on = self._states.get(name) is True
+        height = self.tiles[name].height() if name in self.tiles else 0
+        radius = 22 if rows > 1 else max(1, height // 2)
+        accent = self._accent()
+        tint = f"{accent.red()}, {accent.green()}, {accent.blue()}"
+        fill, hover = (
+            (f"rgba({tint}, 55)", f"rgba({tint}, 80)") if on
+            else ("#16ffffff", "#2affffff")
+        )
+        button.setStyleSheet(
+            f"QPushButton {{ background: {fill}; border: none; "
+            f"border-radius: {radius}px; }}"
+            f"QPushButton:hover {{ background: {hover}; }}"
+        )
+        icon, title, state = self._tile_parts(name)
+        ink = QColor(accent if on else self.text_color or "#ffffff")
+        for label in (title, state):
+            label.setStyleSheet(
+                f"color: {self.text_color or '#ffffff'}; background: transparent;"
+            )
+        ring = self._rings.get(name)
+        if ring is None:
+            ring = self._rings[name] = grid.StateRing(button)
+            ring.show()
+        ring.setGeometry(button.rect())
+        ring.radius, ring.color = radius, accent
+        ring.set_on(on)
+        ring.update()
+        chip = "transparent" if columns == 1 else f"rgba({tint}, 60)" if on else "#1cffffff"
+        icon.setStyleSheet(
+            f"color: {ink.name()}; background: {chip}; "
+            f"border-radius: {icon.height() // 2}px;"
+        )
+        if name in self.actions:
+            _, code, fallback = grid.ACTIONS[name]
+            if name == "mic" and on:
+                code = 0xEC54  # crossed-out microphone while muted
+            elif name == "dark" and not on:
+                code = 0xE706  # sun in light mode, moon in dark mode
+            families = QFontDatabase.families()
+            family = next((f for f in ("Segoe Fluent Icons", "Segoe MDL2 Assets")
+                           if f in families), None)
+            icon.setFont(QFont(family, 13) if family else QFont("Segoe UI", 9))
+            icon.setText(chr(code) if family else fallback)
+        else:
+            kind = name if on else f"{name}_off"
+            icon.setPixmap(make_icon(kind, ink, circular=False).pixmap(QSize(24, 24)))
+
+    def _accent(self):
+        """A bright shade of the island's own background colour."""
+        base = self.target_top
+        if base.hsvSaturation() < 40:  # black or grey backgrounds
+            return QColor("#8ee6c4")
+        return QColor.fromHsv(base.hsvHue(), 110, 255)
+
+    def _set_height(self, height):
+        if height == self.content_h and self.height() == height:
+            return
+        self.content_h = height
+        self.resize(self.content_w, height)
+        self.content.setGeometry(0, 0, self.content_w, height)
+        self.apply_shape()
+
+    # -- editing the grid ---------------------------------------------------
+
+    def _set_editing(self, editing):
+        self.editing = editing
+        self.dragging_tile = False
+        self.edit_button.setText("Done" if editing else "Edit")
+        self._reposition_sliders()
+        self._show_handles()
+
+    def _show_handles(self):
+        for handle in self.handles:
+            handle.hide()
+            handle.deleteLater()
+        self.handles = []
+        if not self.editing:
+            return
+        for name in self.tile_layout:
+            handle = grid.EditHandle(self.content, name, self)
+            handle.setGeometry(self.tiles[name].geometry())
+            handle.show()
+            self.handles.append(handle)
+
+    def start_drag(self, name):
+        self._stop_tile_animations()
+        self.dragging_tile = True
+        self._drag_layout = dict(self.tile_layout)
+        self.tiles[name].raise_()
+        next(h for h in self.handles if h.name == name).raise_()
+        # One spare row, so a tile dragged downwards is not clipped.
+        self._set_height(self.content_h + grid.cell_size(self.content_w) + grid.GAP)
+
+    def _layout_at(self, name, position):
+        """The layout that results from dropping ``name`` at ``position``."""
+        _, _, w, h = self.tile_layout[name]
+        step = grid.cell_size(self.content_w) + grid.GAP
+        origin = grid.tile_rect(self.content_w, 0, 0, 1, 1).topLeft()
+        x = max(0, min(round((position.x() - origin.x()) / step), grid.COLUMNS - w))
+        y = max(0, min(round((position.y() - origin.y()) / step), 20))
+        wanted = dict(self.tile_layout)
+        wanted[name] = (x, y, w, h)
+        return grid.arrange(wanted, list(wanted), first=name)
+
+    def drag_tile(self, name, position):
+        """Carry the tile with the pointer and let the others make room."""
+        self.tiles[name].move(position)
+        layout = self._layout_at(name, position)
+        if layout != self._drag_layout:
+            self._drag_layout = layout
+            for other, place in layout.items():
+                if other != name:
+                    self._glide(other, grid.tile_rect(self.content_w, *place))
+
+    def drop_tile(self, name, position):
+        layout = self._layout_at(name, position)
+        self.dragging_tile = False
+        for other, place in layout.items():
+            self._glide(other, grid.tile_rect(self.content_w, *place))
+        self._store(layout)
+        QTimer.singleShot(180, self._finish_move)
+
+    def _glide(self, name, rect):
+        """Slide a tile and its edit handle to ``rect``."""
+        widgets = [self.tiles[name]] + [h for h in self.handles if h.name == name]
+        for index, widget in enumerate(widgets):
+            key = (name, index)
+            animation = self._tile_animations.get(key)
+            if animation is not None:
+                animation.stop()
+            animation = QPropertyAnimation(widget, b"geometry", self)
+            animation.setDuration(160)
+            animation.setEasingCurve(QEasingCurve.OutCubic)
+            animation.setStartValue(widget.geometry())
+            animation.setEndValue(rect)
+            animation.start()
+            self._tile_animations[key] = animation
+
+    def _stop_tile_animations(self):
+        for animation in self._tile_animations.values():
+            animation.stop()
+        self._tile_animations = {}
+
+    def _finish_move(self):
+        if not self.dragging_tile:
+            self._stop_tile_animations()
+            self._reposition_sliders()
+
+    def resize_tile(self, name):
+        x, y, w, h = self.tile_layout[name]
+        sizes = grid.SIZES[name]
+        w, h = sizes[(sizes.index((w, h)) + 1) % len(sizes)]
+        self._save_layout(name, (min(x, grid.COLUMNS - w), y, w, h))
+
+    def _save_layout(self, name, place):
+        wanted = dict(self.tile_layout)
+        wanted[name] = place
+        self._store(grid.arrange(wanted, list(wanted), first=name))
+        # Deferred: this runs inside a handle's own mouse event.
+        QTimer.singleShot(0, self._reposition_sliders)
+
+    def _store(self, layout):
+        self.tile_layout = layout
+        tiles = {key: list(value) for key, value in layout.items()}
+        self.config[grid.LAYOUT_KEY] = tiles
+        try:
+            data = settings.load()
+            for island in data.get("islands", []):
+                if island.get("id") == self.island_id:
+                    island[grid.LAYOUT_KEY] = tiles
+            settings.save(data)
+        except OSError:
+            logger.exception("Could not save the Control Center layout")
 
     def _control_button(self, x, y, width, height, kind, callback, tooltip):
         button = QPushButton(self.content)
@@ -693,14 +1010,13 @@ class SystemIsland(BaseIsland):
             return
 
         if not self.network_details.isVisible():
-            for widget in (
-                self.wifi_button, self.bluetooth_button,
-                self.battery_card, self.volume_label, self.volume_slider,
-                self.volume_value, self.brightness_label, self.brightness_slider,
-                self.brightness_value,
-            ):
-                if widget is not None:
-                    widget.hide()
+            self._set_editing(False)
+            for widget in (*self.tiles.values(), self.edit_button):
+                widget.hide()
+            self._set_height(PANEL_MIN_HEIGHT)
+            self.network_details.setGeometry(
+                20, 54, self.content_w - 40, self.content_h - 68
+            )
             self.heading.setText("Wi-Fi Details")
             self.heading.show()
             target_geometry = self.network_details.geometry()
@@ -736,12 +1052,7 @@ class SystemIsland(BaseIsland):
             )
         if self.heading is not None:
             self.heading.setText("Control Center")
-        for widget in (
-            self.heading, self.wifi_button, self.bluetooth_button,
-            self.battery_card,
-        ):
-            if widget is not None:
-                widget.show()
+        self.heading.show()
         self._reposition_sliders()
 
     def _apply_network_details(self, details):
@@ -763,58 +1074,22 @@ class SystemIsland(BaseIsland):
             return
 
         button.setToolTip(status)
-
-        icon_color = QColor(self.text_color or "#ffffff")
-        if enabled is not True:
-            icon_color.setAlpha(170)
-
-        if enabled is True:
-            background, hover_background, pressed_background = (
-                "#30000000", "#40000000", "#50000000"
-            )
-            border, hover_border = "#36ffffff", "#4affffff"
-        else:
-            background, hover_background, pressed_background = (
-                "#1effffff", "#2affffff", "#36ffffff"
-            )
-            border, hover_border = "#2affffff", "#43ffffff"
-
-        button.setStyleSheet(f"""
-            QPushButton {{
-                background-color: {background};
-                border: 1px solid {border};
-                border-radius: 18px;
-                padding: 0px;
-                text-align: left;
-            }}
-            QPushButton:hover {{
-                background-color: {hover_background};
-                border: 1px solid {hover_border};
-            }}
-            QPushButton:pressed {{ background-color: {pressed_background}; }}
-        """)
-
-        if button is self.wifi_button:
-            kind = "wifi" if enabled is True else "wifi_off"
-            state_label = self.wifi_state_label
-        else:
-            kind = "bluetooth" if enabled is True else "bluetooth_off"
-            state_label = self.bluetooth_state_label
-
-        icon_label = (self.wifi_icon_label if button is self.wifi_button else self.bluetooth_icon_label)
-        if icon_label is not None:
-            icon_label.setPixmap(make_icon(kind, icon_color, circular=False).pixmap(QSize(30, 30)))
+        name = "wifi" if button is self.wifi_button else "bluetooth"
+        self._states[name] = enabled
+        _, _, state_label = self._tile_parts(name)
         if state_label is not None:
             state_label.setText("On" if enabled is True else "Off" if enabled is False else "N/A")
-            if button is self.wifi_button:
-                state_label.setToolTip(status)
-                if enabled is True and self._wifi_connection_name:
-                    self._set_wifi_connection_label(self._wifi_connection_name)
+        self._paint_tile(name)
+        if name == "wifi" and state_label is not None:
+            state_label.setToolTip(status)
+            if enabled is True and self._wifi_connection_name:
+                self._set_wifi_connection_label(self._wifi_connection_name)
 
     def _refresh_states(self):
 
         wifi_on = get_wifi_state()
         bluetooth_on = get_bluetooth_state()
+        self._refresh_actions()
 
         if self.wifi_button:
             if wifi_on is not True:
@@ -897,13 +1172,21 @@ class SystemIsland(BaseIsland):
         self._refresh_battery()
 
     def apply_settings(self):
+        # Saving a tile position also reloads the settings. Redrawing the whole
+        # panel for that caused flicker, so skip it when nothing else changed.
+        others = {k: v for k, v in self.config.items() if k != grid.LAYOUT_KEY}
+        if others == self._applied:
+            if not self.dragging_tile and not (
+                self.network_details is not None and self.network_details.isVisible()
+            ):
+                self._reposition_sliders()
+            return
+        self._applied = others
         super().apply_settings()
 
         self.show_volume = self.config.get("volume", True)
         self.show_brightness = self.config.get("brightness", True)
-        self.content_w = max(self.config.get("open_width", self.content_w), PANEL_MIN_WIDTH)
-
-        self.content_h = self._content_height(self.config)
+        self.content_w = grid.PANEL_WIDTH
 
         if self.content is not None:
             self.resize(self.content_w, self.content_h)
@@ -933,14 +1216,4 @@ class SystemIsland(BaseIsland):
         self._refresh_states()
 
     def _reposition_controls(self):
-        tile_x = self._control_group_x()
-        if self.wifi_button is not None:
-            self.wifi_button.setGeometry(tile_x, CONTROL_TILE_Y,CONTROL_TILE_WIDTH, CONTROL_TILE_HEIGHT)
-        if self.bluetooth_button is not None:
-            self.bluetooth_button.setGeometry(tile_x, CONTROL_TILE_Y + CONTROL_TILE_HEIGHT + CONTROL_TILE_GAP, CONTROL_TILE_WIDTH, CONTROL_TILE_HEIGHT)
-
-        if self.heading is not None:
-            self.heading.setGeometry(
-                0, 14, self.content_w, 28
-            )
         self._reposition_sliders()

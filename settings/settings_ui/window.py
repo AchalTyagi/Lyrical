@@ -691,7 +691,7 @@ class SettingsApp(QMainWindow):
         self.badge.setScaledContents(True)
         self.badge.setFixedSize(32, 32)
         top.addWidget(self.badge)
-        name = QLabel("Lyrical 1.1")
+        name = QLabel("Lyrical 1.2")
         name.setObjectName("appName")
         top.addWidget(name)
         subtitle = QLabel("Settings")
@@ -1033,7 +1033,7 @@ class SettingsApp(QMainWindow):
                 "A Windows desktop app for live lyrics, media playback, "
                 "and compact system islands."
             ))
-            app_layout.addWidget(QLabel("Version 1.1.1"))
+            app_layout.addWidget(QLabel("Version 1.2.0"))
             form.addRow(app_card)
 
             details_card = QGroupBox("Details")

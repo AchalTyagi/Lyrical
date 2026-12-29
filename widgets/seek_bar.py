@@ -6,9 +6,6 @@ from PySide6.QtWidgets import QWidget
 
 
 class SeekBar(QWidget):
-    """Clickable playback-position control shared by the music island."""
-    """Clickable progress bar that emits a position from 0.0 to 1.0."""
-
     seeked = Signal(float)
 
     def __init__(self, parent):
@@ -19,8 +16,8 @@ class SeekBar(QWidget):
         self.color = QColor("white")
         self.setCursor(Qt.PointingHandCursor)
 
-        self.normal_thickness = 4
-        self.hover_thickness = 8
+        self.normal_thickness = 2
+        self.hover_thickness = 3.5
 
     def fraction_at(self, event):
         """Convert a mouse position into a seek fraction."""

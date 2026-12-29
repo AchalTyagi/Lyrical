@@ -4,7 +4,7 @@
 
 Lyrical adds small pills to the top of your screen that open when you hover over them, giving quick access to music, the time, system controls, your apps and your clipboard. A separate floating box shows the lyrics of the song you're playing.
 
-**Version 1.1.1**
+**Version 1.2.0**
 
 ---
 
@@ -35,9 +35,11 @@ Only the Music island is enabled on first run. Turn the others on in Settings.
 Nine faces: Digital (24-hour), Analog, Minimal, 12-hour, Date and time, Flip clock, Binary, Neon digital and Pastel dial.
 
 ### System island (Control Center)
+- A 4-column tile grid: move and resize tiles with **Edit**
 - Wi-Fi and Bluetooth controls, with network details
-- Volume, mute and display brightness
-- Battery level and status
+- Volume and display brightness sliders
+- Quick tiles: mic mute, stay awake, dark mode, snip, lock, project, Task Manager and Windows Settings
+- Battery icon with charging, energy saver and low states
 
 ### Shortcuts island
 - Launch your apps with one click
@@ -113,6 +115,17 @@ These need click-through to be off. You can switch it from the tray menu.
 ### Tray icon
 Right-click it to open Settings, turn click-through on or off, or quit.
 
+### Control Center
+| Action | How |
+|--------|-----|
+| Arrange tiles | Click **Edit** |
+| Move a tile | Drag it |
+| Resize a tile | Click the round dot in its corner |
+| Save | Click **Done** |
+| See Wi-Fi details | Right-click the Wi-Fi tile |
+
+**Dark mode** changes the theme for all of Windows.
+
 ### Shortcuts and folders
 | Action | How |
 |--------|-----|
@@ -156,15 +169,16 @@ Lyrical/
 │   ├── manager.py           # creates and positions islands
 │   ├── layout.py            # layout shared with the preview
 │   ├── controls.py          # Wi-Fi, Bluetooth, audio, brightness, battery
+│   ├── quick_actions.py     # Control Center quick tiles
 │   ├── child_processes.py   # starts and closes helper windows
 │   ├── icons.py
 │   └── logging_config.py
-├── islands/                 # music, clock, system, shortcuts, clipboard
+├── islands/                 # islands and the Control Center grid
 ├── settings/
 │   ├── settings.py          # load, save and reset
 │   ├── default_settings.json
 │   └── settings_ui/         # window, preview, clock gallery, theme
-├── widgets/                 # clock faces, seek bar, sound bars, labels
+├── widgets/                 # clock faces, seek bar, battery and other widgets
 └── .github/                 # issue templates and compile check
 ```
 

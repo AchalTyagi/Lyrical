@@ -7,6 +7,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QPushButton, QWidget
 
 from core.base import HEIGHT, SPEEDS, WIDTH
+from islands import control_grid
 from .face_gallery import FACE_H, FACE_W, render_face
 from .theme import COLORS
 
@@ -112,8 +113,11 @@ def open_size(cfg):
     if kind == "clock":
         return cfg.get("open_width", 260), cfg.get("open_height", 180)
     if kind == "system":
-        return (max(cfg.get("open_width", 340), 360),
-                max(cfg.get("open_height", 140), 350))
+        width = control_grid.PANEL_WIDTH
+        layout = control_grid.arrange(
+            cfg.get(control_grid.LAYOUT_KEY), control_grid.visible_tiles(cfg)
+        )
+        return width, control_grid.panel_height(width, layout)
     if kind == "shortcuts":
         rows = max(1, (len(cfg.get("apps", [])) + len(cfg.get("folders", [])) + 5) // 5)
         return cfg.get("open_width", 360), 54 + rows * 68 + (rows - 1) * 6
