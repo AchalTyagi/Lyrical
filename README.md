@@ -4,7 +4,7 @@
 
 Lyrical adds small pills to the top of your screen that open when you hover over them, giving quick access to music, the time, system controls, your apps and your clipboard. A separate floating box shows the lyrics of the song you're playing.
 
-**Version 1.2.0**
+**Version 1.2.1**
 
 ---
 
@@ -30,6 +30,7 @@ Only the Music island is enabled on first run. Turn the others on in Settings.
 - Album art, title and artist
 - Seek bar and previous, play/pause and next buttons
 - Click the cover to open the music app
+- Heart a song to see a dot-matrix animation when it plays again
 
 ### Clock island
 Nine faces: Digital (24-hour), Analog, Minimal, 12-hour, Date and time, Flip clock, Binary, Neon digital and Pastel dial.
@@ -54,6 +55,8 @@ Nine faces: Digital (24-hour), Analog, Minimal, 12-hour, Date and time, Flip clo
 - Synced lyrics from [LRCLIB](https://lrclib.net/) when available
 - Original, English or romanized lyrics, when LRCLIB has a matching version
 - Shows the artist and title while playback is paused
+- Shows a music note during instrumental breaks
+- Reopens at startup if you left it open
 - Drag to move, drag an edge to resize
 - Album-color or solid background, adjustable font and opacity
 - Click-through mode, so it never blocks your mouse
@@ -62,6 +65,7 @@ Nine faces: Digital (24-hour), Analog, Minimal, 12-hour, Date and time, Flip clo
 - Windows 11-style layout with a search box
 - Animated live preview of the islands and lyrics box
 - Live clock face gallery
+- Heart animation previews and a favorite songs list
 - Changes are saved and applied automatically
 - Log viewer and reset to defaults
 
@@ -196,6 +200,7 @@ Lyrical/
 | Preferences and shortcut paths | `settings/settings.json` (ignored by Git) |
 | Track title and artist | Sent to LRCLIB to find lyrics |
 | Clipboard history | Kept in memory; cleared when Lyrical exits |
+| Favorite songs | `favorites.json`, next to your settings file (ignored by Git) |
 | Logs | `%LOCALAPPDATA%\Lyrical\logs\` |
 
 Logs and shortcut paths can contain your Windows username or file names. Check them before sharing.

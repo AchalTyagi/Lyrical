@@ -22,6 +22,7 @@ from winrt.windows.storage.streams import Buffer, InputStreamOptions
 from winrt.windows.media.control import GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status
 from winrt.windows.media.control import GlobalSystemMediaTransportControlsSessionManager as Manager
 from lyrics import fetch_lyrics
+from core.lyric_display import lyric_text
 import settings
 from core.manager import IslandManager
 from core.child_processes import close_managed_processes, start_managed_process
@@ -155,7 +156,7 @@ async def watch(bridge):
     manager = await Manager.request_async()
     config = settings.Watcher()
     language = config.data["lyrics_language"]
-    lyric_request, lines, message, tick, last_cover = None, [], "", 0, None
+    lyric_request, lines, note, tick, last_cover = None, [], "", 0, None
     lyric_task = None
     lyric_task_key = None
     lyrics_loaded = False
@@ -211,8 +212,8 @@ async def watch(bridge):
                 lyrics_loaded = False
                 retry_lyrics_at = 0.0
                 lyric_request = request_key
-                lines, message = [], f"{info.artist} - {info.title}"
-                bridge.text.emit(message)
+                lines, note = [], ""
+                bridge.text.emit(lyric_text([], 0, info.title, info.artist, note))
 
             if lyric_task is not None and lyric_task.done():
                 try:
@@ -221,21 +222,21 @@ async def watch(bridge):
                     pass
                 except HTTPError:
                     logger.exception("Lyrics service returned an HTTP error for %s - %s", info.artist, info.title)
+                    note = "Can't load lyrics right now"
                     retry_lyrics_at = loop.time() + 3
                 except (URLError, TimeoutError) as error:
                     logger.warning("Lyrics unavailable because the network request failed: %s", error)
-                    message = "Lyrics unavailable. Check your internet connection."
+                    note = "Can't load lyrics. Check your connection."
                     retry_lyrics_at = loop.time() + 3
                 except Exception:
                     logger.exception("Could not download lyrics for %s - %s", info.artist, info.title,)
                     retry_lyrics_at = loop.time() + 3
                 else:
                     if lyric_task_key == request_key:
-                        message = f"{info.artist} - {info.title}"
-                        if found and found["synced"]:
-                            lines = parse_lrc(found["synced"])
-                            if language == "english" and not found["english"]:
-                                message += "\n(no English translation found)"
+                        lines = parse_lrc(found["synced"]) if found and found["synced"] else []
+                        note = "" if lines else "No lyrics available"
+                        if lines and language == "english" and not found["english"]:
+                            note = "No English translation found"
                         lyrics_loaded = True
                 lyric_task = None
 
@@ -246,12 +247,9 @@ async def watch(bridge):
                 lyric_task_key = request_key
 
             position = current_position(session)
-            current = message
-            for start, text in lines:
-                if start > position:
-                    break
-                current = text or "♪"
-            bridge.text.emit(current)
+            bridge.text.emit(
+                lyric_text(lines, position, info.title, info.artist, note)
+            )
 
             timeline = session.get_timeline_properties()
             playing = session.get_playback_info().playback_status == Status.PLAYING
@@ -611,19 +609,34 @@ class LyricsBox(QWidget):
         painter.drawRoundedRect(self.rect(), radius, radius)
 
         rise = int((1 - self.fade) * 14)
-        area = self.rect().adjusted(24, 10 + rise, -24, -10 + rise)
+        area = self.rect().adjusted(24, 8 + rise, -24, -8 + rise)
         flags = Qt.AlignCenter | Qt.TextWordWrap
+        color = QColor(255, 255, 255, int(255 * self.fade))
+
+        text, _, note = self.text.partition("\n")
+        small = QFont(self.lyrics_font)
+        small.setBold(False)
+        small.setPointSizeF(max(8.0, self.lyrics_font.pointSizeF() * 0.6))
+        note_height = QFontMetrics(small).height() if note else 0
 
         font = QFont(self.lyrics_font)
-        while font.pointSizeF() > 8:
-            needed = QFontMetrics(font).boundingRect(area, flags, self.text)
-            if needed.height() <= area.height():
+        while True:
+            needed = QFontMetrics(font).boundingRect(area, flags, text)
+            if needed.height() + note_height <= area.height() or font.pointSizeF() <= 8:
                 break
             font.setPointSizeF(font.pointSizeF() - 1)
 
+        # Center the title and its note together.
+        top = area.top() + max(0, (area.height() - needed.height() - note_height) // 2)
         painter.setFont(font)
-        painter.setPen(QColor(255, 255, 255, int(255 * self.fade)))
-        painter.drawText(area, flags, self.text)
+        painter.setPen(color)
+        painter.drawText(area.left(), top, area.width(), needed.height(), flags, text)
+        if note:
+            color.setAlpha(int(170 * self.fade))
+            painter.setFont(small)
+            painter.setPen(color)
+            painter.drawText(area.left(), top + needed.height(), area.width(),
+                             note_height, Qt.AlignCenter, note)
 
     def toggle_visibility(self):
         if self.isVisible():
@@ -634,6 +647,22 @@ class LyricsBox(QWidget):
             if not self.is_playing:
                 self._show_track_info()
             self.activateWindow()
+        self._remember_open()
+
+    def _remember_open(self):
+        """Save whether the user left the box open, for the next start."""
+        try:
+            data = settings.load()
+            data["box_open"] = self.isVisible()
+            settings.save(data)
+        except OSError:
+            logger.exception("Could not save the lyrics box state")
+
+    def restore_visibility(self):
+        """Reopen the box if it was open last time."""
+        data = self.config.data
+        if data.get("box_open") and data["box_enabled"]:
+            self._set_visibility(True)
 
 
 def toggle_click_through():
@@ -684,6 +713,7 @@ def main():
     box.visibility_changed.connect(bridge.lyrics_box_visibility.emit)
 
     manager = IslandManager(bridge)
+    box.restore_visibility()  # after the islands, so their button matches
 
     _last_islands = None
 

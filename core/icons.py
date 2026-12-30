@@ -70,6 +70,8 @@ def make_icon(kind, color, circular=False, progress_icon=False):
         "close",
         "back",
         "trash",
+        "heart",
+        "heart_off",
     }
 
     if progress_icon:
@@ -261,6 +263,25 @@ def make_icon(kind, color, circular=False, progress_icon=False):
         painter.drawPath(gear)
 
         ellipse(20, 20, 8, 8)
+
+
+    elif kind in ("heart", "heart_off"):
+
+        # Dot matrix in the same colour as the other buttons: every dot when
+        # liked, only the outline when not.
+        liked = kind == "heart"
+        rows = (
+            "0110110",
+            "1111111" if liked else "1001001",
+            "1111111" if liked else "1000001",
+            "0111110" if liked else "0100010",
+            "0011100" if liked else "0010100",
+            "0001000",
+        )
+        for row, line_ in enumerate(rows):
+            for col, pixel in enumerate(line_):
+                if pixel == "1":
+                    ellipse(5.9 + col * 5.4, 8 + row * 5.4, 3.8, 3.8, filled=True)
 
 
     elif kind in ("lyrics", "lyrics_off"):

@@ -25,3 +25,5 @@ coverage.xml
 Thumbs.db
 Desktop.ini
 .DS_Store
+favorites.json
+favorites.json.tmp

@@ -8,14 +8,16 @@ from core.logging_config import get_logger
 
 logger = get_logger(__name__)
 
-from PySide6.QtCore import Qt, QSize, QRect, Signal
+from PySide6.QtCore import Qt, QSize, QRect, Signal, QTimer
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPixmap
 from PySide6.QtWidgets import QApplication, QLabel, QPushButton
 
+from core import favorites
 from core.base import BaseIsland, commands, COVER, WIDTH, HEIGHT, clock_str
 from core.child_processes import start_managed_process
 from core.icons import make_icon, rounded
 from widgets.elided_label import ElidedLabel
+from widgets.heart_overlay import album_color, show_heart
 from widgets.seek_bar import SeekBar
 from widgets.sound_bars import SoundBars
 
@@ -41,6 +43,10 @@ class MusicIsland(BaseIsland):
         self.source_app_user_model_id = None
         self._current_lyric = ""
         self.lyrics_box_visible = False
+        self.song = None  # key of the current track
+        self.song_names = ("", "")  # title and artist as the player gives them
+        self._liked = None  # what the heart button currently shows
+        self._greeted = None  # last song checked for the heart animation
         super().__init__(island_id, "music", config)
 
     def apply_settings(self):
@@ -113,6 +119,18 @@ class MusicIsland(BaseIsland):
             "QPushButton:hover { background: rgba(255, 255, 255, 40); border-radius: 24px; }"
         )
         self.lyrics_button.clicked.connect(self._on_lyrics_clicked)
+
+        self.heart_button = QPushButton(self.content)
+        self.heart_button.setGeometry(middle + 146, 121, 48, 48)
+        self.heart_button.setIconSize(QSize(28, 28))
+        self.heart_button.setCursor(Qt.PointingHandCursor)
+        self.heart_button.setFocusPolicy(Qt.NoFocus)
+        self.heart_button.setToolTip("Heart this song")
+        self.heart_button.setStyleSheet(
+            "QPushButton { background: transparent; border: none; }"
+            "QPushButton:hover { background: rgba(255, 255, 255, 40); border-radius: 24px; }"
+        )
+        self.heart_button.clicked.connect(self._on_heart_clicked)
 
         self.lyric_label = self._label(22, 170, WIDTH - 44, 28, QFont("Segoe UI", 11))
         self.lyric_label.setAlignment(Qt.AlignCenter)
@@ -187,6 +205,9 @@ class MusicIsland(BaseIsland):
         self.settings_island.setIcon(self.icons["settings"])
         self.lyrics_button.setIcon(self.icons["lyrics" if self.lyrics_box_visible else "lyrics_off"])
         self.power_button.setIcon(self.icons["power"])
+        self.icons["heart"] = make_icon("heart", c)
+        self.icons["heart_off"] = make_icon("heart_off", c)
+        self._show_heart_icon()
         self.show_play_icon()
 
     def show_play_icon(self):
@@ -201,8 +222,46 @@ class MusicIsland(BaseIsland):
         self.lyrics_button.setIcon(self.icons["lyrics" if visible else "lyrics_off"])
 
 
+    def _show_heart_icon(self):
+        liked = self.song is not None and favorites.is_favorite(self.song)
+        self._liked = liked
+        self.heart_button.setIcon(self.icons["heart" if liked else "heart_off"])
+        self.heart_button.setEnabled(self.song is not None)
+
+    def _on_heart_clicked(self):
+        if favorites.toggle(self.song, *self.song_names):
+            self._play_heart()
+        self._show_heart_icon()
+
+    def _play_heart(self):
+        color = "#ffffff"
+        colors = getattr(self, "cover_colors", None)
+        if self.config.get("heart_album_color", False) and colors:
+            color = album_color(colors[0])
+        show_heart(self.config.get("heart_animation", "ripple"), color)
+
+    def _greet(self, song):
+        if song == self.song:  # still the same track
+            self._play_heart()
+
+    def _update_song(self, state):
+        song = favorites.song_key(state["title"], state["artist"])
+        self.song_names = (state["title"], state["artist"])
+        # Settings can remove a favourite, so check the icon as well as the song.
+        if song != self.song or favorites.is_favorite(song) != self._liked:
+            self.song = song
+            self._show_heart_icon()
+        # Celebrate a favourite once each time it starts playing.
+        if state["playing"] and song != self._greeted:
+            self._greeted = song
+            if song is not None and favorites.is_favorite(song):
+                # A short wait, so the new album cover has arrived.
+                QTimer.singleShot(900, lambda: self._greet(song))
+
     def set_state(self, state):
         if state is None:
+            self.song = None
+            self._show_heart_icon()
             self.source_app_user_model_id = None
             if self._has_active_session:
                 self._has_active_session = False
@@ -237,6 +296,7 @@ class MusicIsland(BaseIsland):
             self.bar.fraction = position / self.duration if self.duration else 0.0
             self.bar.update()
         self.playing = state["playing"]
+        self._update_song(state)
         self.sound.active = self.playing
         self.show_play_icon()
 

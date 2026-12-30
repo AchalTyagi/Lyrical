@@ -35,6 +35,7 @@
   "island_lyrics": false,
   "island_lyrics_width": 380,
   "box_enabled": true,
+  "box_open": false,
   "keep_lyrics_on_without_synced": false,
   "island_system_enabled": false,
   "island_system_position": "right",
@@ -72,6 +73,8 @@
       "text_color": "#ffffff",
       "show_album": true,
       "show_lyrics": false,
+      "heart_album_color": false,
+      "heart_animation": "ripple",
       "lyric_width": 380,
       "open_height": 206
     },

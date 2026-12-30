@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.2.1
+
+### Added
+- Heart songs from the Music Island, with six dot-matrix animations
+- Optional album color for the heart animation
+- Favorite songs list in Settings, with search and remove
+- The lyrics box reopens if you left it open
+
+### Changed
+- The lyrics box shows a music note during instrumental breaks
+- Clearer lyrics messages when none are available
+
 ## 1.2.0
 
 ### Added

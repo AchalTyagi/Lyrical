@@ -30,6 +30,8 @@ from PySide6.QtWidgets import (
 import settings
 from core.base import WIDTH as MUSIC_ISLAND_WIDTH
 from .face_gallery import ClockFaceGallery
+from .favorites_list import FavoritesCard
+from .heart_gallery import HeartGallery
 from .preview import LivePreview
 from .theme import COLORS, SPACING, build_stylesheet, use_theme
 
@@ -122,6 +124,8 @@ MUSIC_ISLAND_SPECS = COMMON_ISLAND_SPECS + [
     bool_spec("show_album", "Show album", default=True),
     bool_spec("show_lyrics", "Show lyrics", default=False),
     slider_spec("lyric_width", "Lyric width", default=380, maximum=1000, unit="px"),
+    bool_spec("heart_album_color", "Heart uses album color", default=False),
+    spec("heart_animation", "Heart animation", "hearts", default="ripple"),
 ]
 
 CLOCK_FACE_LABELS = {
@@ -185,6 +189,7 @@ SWITCH_HELP = {
     "click_through": "Let mouse clicks pass through the lyrics box.",
     "ask_on_close": "Ask for confirmation before closing Lyrical.",
     "only_listed_players": "Follow only the players listed below.",
+    "heart_album_color": "Off: white. The previews use a sample color.",
 }
 
 
@@ -363,6 +368,9 @@ def make_widget(spec, value):
     """Create the Qt widget for one settings specification."""
     kind = spec["type"]
 
+    if kind == "hearts":
+        return HeartGallery(value or spec.get("default"))
+
     if kind == "faces":
         return ClockFaceGallery(CLOCK_FACE_LABELS, value or spec.get("default"))
 
@@ -466,7 +474,7 @@ def make_widget(spec, value):
 def read_widget(widget, spec):
     """Read a normalized Python value from a settings widget."""
     kind = spec["type"]
-    if kind == "faces":
+    if kind in ("faces", "hearts"):
         return widget.value()
     if kind == "bool":
         return widget.isChecked()
@@ -498,7 +506,7 @@ def make_card(title, specs, value_of, registry):
     for spec_ in specs:
         widget = make_widget(spec_, value_of(spec_))
         registry[spec_["key"]] = (widget, spec_)
-        if spec_["type"] == "faces":
+        if spec_["type"] in ("faces", "hearts"):
             form.addRow(widget)
             continue
         if spec_["type"] != "bool":
@@ -748,6 +756,7 @@ class SettingsApp(QMainWindow):
 
         page_general = self._build_general_page()
         page_music = self._build_island_page("music", MUSIC_ISLAND_SPECS)
+        page_music.widget().layout().addRow(FavoritesCard())
         page_clock = self._build_island_page("clock", CLOCK_ISLAND_SPECS)
         page_system = self._build_island_page("system", SYSTEM_ISLAND_SPECS)
         page_shortcuts = self._build_island_page(
@@ -803,6 +812,9 @@ class SettingsApp(QMainWindow):
             if "clock_face" in controls:
                 text = controls["text_color"][0]._value_edit.text()
                 controls["clock_face"][0].set_color(validate_color(text, "#ffffff"))
+            if "heart_animation" in controls:
+                album = controls["heart_album_color"][0].isChecked()
+                controls["heart_animation"][0].set_color("#ff8fab" if album else "#ffffff")
         self.preview.set_settings(values)
 
     def _connect_immediate_apply(self):
@@ -817,7 +829,7 @@ class SettingsApp(QMainWindow):
                 self._bind_control(widget, spec_["type"])
 
     def _bind_control(self, widget, kind):
-        if kind == "faces":
+        if kind in ("faces", "hearts"):
             widget.changed.connect(self._control_changed)
         elif kind == "bool":
             widget.toggled.connect(self._control_changed)
@@ -1033,7 +1045,7 @@ class SettingsApp(QMainWindow):
                 "A Windows desktop app for live lyrics, media playback, "
                 "and compact system islands."
             ))
-            app_layout.addWidget(QLabel("Version 1.2.0"))
+            app_layout.addWidget(QLabel("Version 1.2.1"))
             form.addRow(app_card)
 
             details_card = QGroupBox("Details")
