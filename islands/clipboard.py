@@ -1,7 +1,7 @@
 """In-memory clipboard history island for text, images, and copied files."""
 
 from PySide6.QtCore import (
-    QEasingCurve, QMimeData, QPoint, QRect, QRectF, QSize, Qt, QTimer, QUrl,
+    QBuffer, QByteArray, QEasingCurve, QIODevice, QMimeData, QPoint, QRect, QRectF, QSize, Qt, QTimer, QUrl,
     QPropertyAnimation,
 )
 from PySide6.QtGui import QColor, QFont, QIcon, QImage, QPainter, QPainterPath, QPixmap
@@ -16,6 +16,33 @@ from core.icons import make_icon
 
 _CLIPBOARD_HISTORY = []
 
+# The hover preview is 236 x 176; twice that stays sharp on high-DPI screens.
+PREVIEW_SIZE = QSize(472, 352)
+
+
+def pack_image(image):
+    """Keep a copied image as lossless PNG data instead of raw pixels.
+
+    Raw pixels take 4 bytes each (about 8 MB for a 1080p screenshot). The PNG
+    holds exactly the same picture and is usually many times smaller.
+    """
+    data = QByteArray()
+    buffer = QBuffer(data)
+    buffer.open(QIODevice.WriteOnly)
+    # For PNG, "quality" only chooses compression effort; 80 favours speed.
+    if not image.convertToFormat(QImage.Format_ARGB32).save(buffer, "PNG", 80):
+        return None
+    return {
+        "kind": "image",
+        "png": bytes(data),
+        "size": (image.width(), image.height()),
+        "thumb": image.scaled(72, 72, Qt.KeepAspectRatio, Qt.SmoothTransformation),
+    }
+
+
+def unpack_image(png):
+    return QImage.fromData(png, "PNG")
+
 
 class _ImageHoverPreview(QWidget):
     def __init__(self, image, parent=None):
@@ -28,6 +55,9 @@ class _ImageHoverPreview(QWidget):
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         self.hide()
 
+        if (image.width() > PREVIEW_SIZE.width()
+                or image.height() > PREVIEW_SIZE.height()):
+            image = image.scaled(PREVIEW_SIZE, Qt.KeepAspectRatio, Qt.SmoothTransformation)
         self.image = QPixmap.fromImage(image)
 
         self.fade = QGraphicsOpacityEffect(self)
@@ -41,6 +71,7 @@ class _ImageHoverPreview(QWidget):
         self.hide_animation = QPropertyAnimation(self.fade, b"opacity")
         self.hide_animation.setDuration(120)
         self.hide_animation.finished.connect(self.hide)
+        self.hide_animation.finished.connect(self.deleteLater)  # free the picture
 
     def paintEvent(self, event):
         painter = QPainter(self)
@@ -151,17 +182,12 @@ class _ClipboardThumbnail(QWidget):
 class _ClipboardRow(QWidget):
     def __init__(self, text, icon, image, delete_callback, text_color):
         super().__init__()
-        self.hover_preview = (
-            _ImageHoverPreview(image, self) if image is not None else None
-        )
+        self.png = image  # the preview is built only while hovering
+        self.hover_preview = None
         self.hover_timer = QTimer(self)
         self.hover_timer.setSingleShot(True)
         self.preview_anchor = None
-        if self.hover_preview is not None:
-            self.hover_timer.timeout.connect(
-                lambda: self.hover_preview.show_preview(self.preview_anchor)
-                if self.preview_anchor is not None else None
-            )
+        self.hover_timer.timeout.connect(self._show_preview)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(8, 4, 8, 4)
         layout.setSpacing(10)
@@ -199,8 +225,20 @@ class _ClipboardRow(QWidget):
             "#clipRow:hover { background: rgba(255, 255, 255, 40); }"
         )
 
+    def _show_preview(self):
+        if self.preview_anchor is None or self.png is None:
+            return
+        if self.hover_preview is None:
+            preview = _ImageHoverPreview(unpack_image(self.png), self)
+            preview.destroyed.connect(self._forget_preview)
+            self.hover_preview = preview
+        self.hover_preview.show_preview(self.preview_anchor)
+
+    def _forget_preview(self, *_):
+        self.hover_preview = None
+
     def _schedule_preview(self):
-        if self.hover_preview is not None:
+        if self.png is not None:
             self.preview_anchor = self.mapToGlobal(
                 QPoint(self.width(), self.height() // 2)
             )
@@ -339,7 +377,9 @@ class ClipboardIsland(BaseIsland):
             else:
                 image = QImage()
             if not image.isNull():
-                return {"kind": "image", "image": image, **formats}
+                entry = pack_image(image)
+                if entry is not None:
+                    return {**entry, **formats}
 
         if mime.hasUrls():
             urls = tuple(url.toString() for url in mime.urls())
@@ -359,7 +399,7 @@ class ClipboardIsland(BaseIsland):
             and left.get("text") == right.get("text")
             and left.get("html") == right.get("html")
             and left.get("urls") == right.get("urls")
-            and left.get("image") == right.get("image")
+            and left.get("png") == right.get("png")
         )
 
     def _capture_clipboard(self):
@@ -377,8 +417,8 @@ class ClipboardIsland(BaseIsland):
 
     def _preview(self, entry):
         if entry["kind"] == "image":
-            image = entry["image"]
-            return f"Image - {image.width()} x {image.height()}"
+            width, height = entry["size"]
+            return f"Image - {width} x {height}"
         if entry["kind"] == "files":
             names = [QUrl(url).fileName() or QUrl(url).toDisplayString() for url in entry["urls"]]
             return "Files - " + ", ".join(names[:3])
@@ -397,11 +437,8 @@ class ClipboardIsland(BaseIsland):
             preview_pixmap = None
             original_image = None
             if entry["kind"] == "image":
-                thumbnail = entry["image"].scaled(
-                    72, 72, Qt.KeepAspectRatio, Qt.SmoothTransformation
-                )
-                preview_pixmap = QPixmap.fromImage(thumbnail)
-                original_image = entry["image"]
+                preview_pixmap = QPixmap.fromImage(entry["thumb"])
+                original_image = entry["png"]
                 item.setSizeHint(QSize(0, 96))
             else:
                 item.setSizeHint(QSize(0, 60))
@@ -430,8 +467,8 @@ class ClipboardIsland(BaseIsland):
 
         entry = self.history[index]
         mime = QMimeData()
-        if "image" in entry:
-            mime.setImageData(entry["image"])
+        if "png" in entry:
+            mime.setImageData(unpack_image(entry["png"]))
         if "urls" in entry:
             mime.setUrls([QUrl(url) for url in entry["urls"]])
         if "text" in entry:

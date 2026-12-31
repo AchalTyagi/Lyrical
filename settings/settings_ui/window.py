@@ -189,6 +189,7 @@ SWITCH_HELP = {
     "click_through": "Let mouse clicks pass through the lyrics box.",
     "ask_on_close": "Ask for confirmation before closing Lyrical.",
     "only_listed_players": "Follow only the players listed below.",
+    "load_all_islands": "Also create switched-off islands. Uses more memory.",
     "heart_album_color": "Off: white. The previews use a sample color.",
 }
 
@@ -591,6 +592,43 @@ def validate_color(value, fallback=None):
     return fallback or COLORS["default_background"]
 
 
+ADVANCED_SPECS = [
+    bool_spec("load_all_islands", "Load all islands on startup", default=False),
+]
+
+
+def describe_changes(before, after):
+    """One readable line for every setting that differs."""
+    labels = {}
+    groups = [value for name, value in globals().items() if name.endswith("_SPECS")]
+    for specs in groups:
+        for item in specs:
+            labels.setdefault(item["key"], item["label"])
+
+    def show(value):
+        if isinstance(value, bool):
+            return "On" if value else "Off"
+        if isinstance(value, list):
+            return ", ".join(str(v) for v in value) or "none"
+        text = str(value)
+        return text if len(text) <= 40 else text[:37] + "..."
+
+    def compare(prefix, old, new):
+        for key, value in new.items():
+            if key != "islands" and old.get(key) != value and key in labels:
+                lines.append(
+                    f"{prefix}{labels[key]}: {show(old.get(key, 'default'))} → {show(value)}"
+                )
+
+    lines = []
+    compare("", before, after)
+    old_islands = {i.get("id"): i for i in before.get("islands", [])}
+    for island in after.get("islands", []):
+        name = f"{str(island.get('type', 'Island')).title()} Island › "
+        compare(name, old_islands.get(island.get("id"), {}), island)
+    return lines
+
+
 def merge_settings_changes(original, edited, latest):
     """Merge a settings edit without overwriting fields changed by another app."""
     """Apply UI edits to the latest file while preserving unrelated disk changes."""
@@ -654,11 +692,6 @@ class SettingsApp(QMainWindow):
         self.widgets = {}
         self.island_widgets = {}
         self._reset_pending = False
-        self._save_timer = QTimer(self)
-        self._save_timer.setSingleShot(True)
-        self._save_timer.setInterval(300)
-        self._save_timer.timeout.connect(self.save_settings)
-
         self._apply_theme(self.data.get("settings_theme", "dark"))
         self._build_ui()
 
@@ -675,8 +708,17 @@ class SettingsApp(QMainWindow):
         for item, page in zip(self.nav_items, PAGES):
             item.setIcon(nav_icon(page[2], page[3]))
         use_dark_title_bar(self)
+        self._save_theme()
         self._refresh()
-        self.save_settings()
+
+    def _save_theme(self):
+        try:
+            latest = settings.load()
+            latest["settings_theme"] = self.theme
+            settings.save(latest)
+            self.baseline["settings_theme"] = self.theme
+        except Exception:
+            logger.exception("Could not save the theme")
 
     def _theme_label(self):
         return "☀  Light mode" if self.theme == "dark" else "☾  Dark mode"
@@ -705,7 +747,7 @@ class SettingsApp(QMainWindow):
         subtitle = QLabel("Settings")
         subtitle.setObjectName("muted")
         top.addWidget(subtitle)
-        self.status = QLabel("Saved automatically")
+        self.status = QLabel("No changes")
         self.status.setObjectName("chip")
         top.addSpacing(SPACING["sm"])
         top.addWidget(self.status)
@@ -801,6 +843,23 @@ class SettingsApp(QMainWindow):
         column.addWidget(self.stack, stretch=1)
         split.addLayout(column, stretch=1)
 
+        actions = QHBoxLayout()
+        actions.setContentsMargins(SPACING["md"], SPACING["sm"], SPACING["md"], SPACING["md"])
+        actions.addStretch()
+        self.discard_button = QPushButton("Discard")
+        self.apply_button = QPushButton("Apply")
+        self.save_button = QPushButton("Save")
+        self.apply_button.setToolTip("Review your changes, then apply them")
+        self.save_button.setToolTip("Apply your changes and close")
+        self.discard_button.clicked.connect(self.discard_changes)
+        self.apply_button.clicked.connect(self.review_and_apply)
+        self.save_button.clicked.connect(self.save_and_close)
+        for button in (self.discard_button, self.apply_button, self.save_button):
+            button.setAutoDefault(False)
+            button.setCursor(Qt.PointingHandCursor)
+            actions.addWidget(button)
+        column.addLayout(actions)
+
         self.baseline = self.collect_values()
         self._connect_immediate_apply()
         self.sidebar.setCurrentItem(self.nav_items[0])
@@ -816,6 +875,16 @@ class SettingsApp(QMainWindow):
                 album = controls["heart_album_color"][0].isChecked()
                 controls["heart_animation"][0].set_color("#ff8fab" if album else "#ffffff")
         self.preview.set_settings(values)
+        self._show_pending(values)
+
+    def _show_pending(self, values):
+        pending = values != self.baseline
+        count = len(describe_changes(self.baseline, values)) if pending else 0
+        for button in (self.discard_button, self.apply_button, self.save_button):
+            button.setEnabled(pending)
+        self.status.setText(
+            f"{count} unsaved change{'s' if count != 1 else ''}" if pending else "No changes"
+        )
 
     def _connect_immediate_apply(self):
         for widget, spec_ in self.widgets.values():
@@ -836,7 +905,6 @@ class SettingsApp(QMainWindow):
         elif kind == "slider":
             slider = widget._value_slider
             slider.valueChanged.connect(self._refresh)
-            slider.valueChanged.connect(self._schedule_settings_save)
         elif kind == "int":
             widget.valueChanged.connect(self._control_changed)
         elif kind == "text":
@@ -850,12 +918,6 @@ class SettingsApp(QMainWindow):
 
     def _control_changed(self, *args):
         self._refresh()
-        self.save_settings()
-
-    def _schedule_settings_save(self, *args):
-        self._refresh()
-        self._save_timer.start()
-
 
     def _scroll_page(self, build_form_fn):
         scroll = QScrollArea()
@@ -1015,6 +1077,12 @@ class SettingsApp(QMainWindow):
             logs_layout.addWidget(open_logs, alignment=Qt.AlignLeft)
             form.addRow(logs_card)
 
+            form.addRow(make_card(
+                "Startup", ADVANCED_SPECS,
+                lambda sp: self.data.get(sp["key"], sp.get("default")),
+                self.widgets,
+            ))
+
             card = QGroupBox("Reset settings")
             layout = QVBoxLayout(card)
             layout.addWidget(QLabel(
@@ -1045,7 +1113,7 @@ class SettingsApp(QMainWindow):
                 "A Windows desktop app for live lyrics, media playback, "
                 "and compact system islands."
             ))
-            app_layout.addWidget(QLabel("Version 1.2.1"))
+            app_layout.addWidget(QLabel("Version 1.2.2"))
             form.addRow(app_card)
 
             details_card = QGroupBox("Details")
@@ -1093,7 +1161,6 @@ class SettingsApp(QMainWindow):
         if answer != QMessageBox.Yes:
             return
 
-        self._save_timer.stop()
         try:
             settings.reset()
         except Exception as error:
@@ -1200,19 +1267,18 @@ class SettingsApp(QMainWindow):
         return result
 
     def save_settings(self):
-        self._save_timer.stop()
+        """Write the pending changes. Returns True when nothing is left unsaved."""
         if self._reset_pending:
-            return
+            return True
         try:
             new_data = self.collect_values()
         except Exception as error:
             logger.exception("Settings validation failed")
-            self.status.setText("Invalid setting; changes were not saved.")
             QMessageBox.critical(self, "Invalid input", str(error))
-            return
+            return False
 
         if new_data == self.baseline:
-            return
+            return True
 
         try:
             latest_data = settings.load()
@@ -1222,19 +1288,59 @@ class SettingsApp(QMainWindow):
             settings.save(merged_data)
         except Exception as error:
             logger.exception("Could not save settings")
-            self.status.setText("Save failed; changes remain unsaved.")
             QMessageBox.critical(self, "Save failed",
                                  f"Could not write settings.json:\n{error}")
-            return
+            return False
 
         self.baseline = new_data
+        self.data = copy.deepcopy(new_data)
         self._refresh()
-        self.status.setText("Changes saved automatically.")
+        return True
+
+    def review_and_apply(self):
+        lines = describe_changes(self.baseline, self.collect_values())
+        if not lines:
+            return
+        box = QMessageBox(self)
+        box.setWindowTitle("Apply changes?")
+        box.setText(f"You changed {len(lines)} setting{'s' if len(lines) != 1 else ''}:")
+        shown = lines[:14]
+        if len(lines) > len(shown):
+            shown.append(f"...and {len(lines) - len(shown)} more (see details)")
+            box.setDetailedText("\n".join(lines))
+        box.setInformativeText("\n".join(shown))
+        apply_button = box.addButton("Apply", QMessageBox.AcceptRole)
+        box.addButton(QMessageBox.Cancel)
+        box.exec()
+        if box.clickedButton() is apply_button and self.save_settings():
+            self.status.setText("Changes applied")
+
+    def save_and_close(self):
+        if self.save_settings():
+            self.close()
+
+    def discard_changes(self):
+        page = self.sidebar.currentItem()
+        index = page.data(Qt.UserRole) if page is not None else 0
+        self.data = settings.load()
+        self.widgets = {}
+        self.island_widgets = {}
+        self._build_ui()
+        self.sidebar.setCurrentItem(self.nav_items[index])
 
     def closeEvent(self, event):
-        self.save_settings()
+        if not self._reset_pending and self.collect_values() != self.baseline:
+            answer = QMessageBox.question(
+                self, "Unsaved changes", "Save your changes before closing?",
+                QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel,
+                QMessageBox.Save,
+            )
+            if answer == QMessageBox.Cancel or (
+                answer == QMessageBox.Save and not self.save_settings()
+            ):
+                event.ignore()
+                return
         super().closeEvent(event)
-
 
 
 def main():

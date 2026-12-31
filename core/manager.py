@@ -27,6 +27,14 @@ class IslandManager:
     def __init__(self, bridge):
         self.bridge = bridge
         self.islands = []
+        self.load_all = False
+        self._configs = []
+        # Remember the latest media details for islands created later.
+        self._latest = {}
+        for name in ("state", "cover", "colors", "text", "lyrics_box_visibility"):
+            getattr(bridge, name).connect(
+                lambda *args, key=name: self._latest.__setitem__(key, args)
+            )
         screen = QApplication.primaryScreen()
         if screen is not None:
             screen.availableGeometryChanged.connect(self._position_secondaries)
@@ -39,9 +47,59 @@ class IslandManager:
         islands = data.get("islands", [])
         if not islands:
             islands = self._default_islands(data)
-        for island_cfg in islands:
-            self.add_island(island_cfg)
+        self.sync(islands, data.get("load_all_islands", False))
+
+    def sync(self, configs, load_all=False):
+        """Match the island windows to the settings.
+
+        Disabled islands are not created at all (unless ``load_all`` is on), so
+        they use no memory and do no background work.
+        """
+        self.load_all = bool(load_all)
+        self._configs = copy.deepcopy(configs)
+        wanted = {
+            cfg.get("id"): cfg for cfg in configs
+            if self.load_all or cfg.get("enabled", True)
+        }
+        for island in list(self.islands):
+            if island.island_id not in wanted:
+                self.remove_island(island)
+        existing = {island.island_id: island for island in self.islands}
+        for iid, cfg in wanted.items():
+            island = existing.get(iid)
+            if island is None:
+                self.add_island(copy.deepcopy(cfg))
+            elif any(island.config.get(key) != value for key, value in cfg.items()):
+                island.config.update(copy.deepcopy(cfg))
+                island.apply_settings()
         self._position_secondaries()
+
+    def _signal_links(self, island):
+        links = [("state", island.set_media_active), ("colors", island.set_colors)]
+        if isinstance(island, MusicIsland):
+            links += [
+                ("state", island.set_state),
+                ("cover", island.set_cover),
+                ("text", island.set_lyric),
+                ("lyrics_box_visibility", island.set_lyrics_box_visible),
+            ]
+        return links
+
+    def remove_island(self, island):
+        """Stop an island's work and free its window."""
+        for name, slot in self._signal_links(island):
+            try:
+                getattr(self.bridge, name).disconnect(slot)
+            except (TypeError, RuntimeError):
+                pass
+        for timer in (island.timer, getattr(island, "battery_timer", None)):
+            if timer is not None:
+                timer.stop()
+        if island.island_type == "clipboard":
+            island.history.clear()  # a switched-off clipboard keeps nothing
+        island.close()
+        island.deleteLater()
+        self.islands.remove(island)
 
     def _default_islands(self, data):
         """Fallback island list when settings.json has none."""
@@ -156,15 +214,10 @@ class IslandManager:
         island = cls(iid, cfg)
         self.islands.append(island)
         island.manager = self
-        self.bridge.state.connect(island.set_media_active)
-        if itype == "music":
-            self.bridge.state.connect(island.set_state)
-            self.bridge.cover.connect(island.set_cover)
-            self.bridge.text.connect(island.set_lyric)
-            self.bridge.lyrics_box_visibility.connect(
-                island.set_lyrics_box_visible
-            )
-        self.bridge.colors.connect(island.set_colors)
+        for name, slot in self._signal_links(island):
+            getattr(self.bridge, name).connect(slot)
+            if name in self._latest:
+                slot(*self._latest[name])
 
 
     def on_island_open_changed(self, island):
@@ -182,32 +235,6 @@ class IslandManager:
             else:
                 other.raise_()
 
-    def remove_island(self, island_id):
-        """Disconnect signals and close the island whose ID was removed."""
-        for island in self.islands[:]:
-            if island.island_id == island_id:
-                if isinstance(island, MusicIsland):
-                    try:
-                        self.bridge.state.disconnect(island.set_state)
-                        self.bridge.cover.disconnect(island.set_cover)
-                        self.bridge.text.disconnect(island.set_lyric)
-                        self.bridge.lyrics_box_visibility.disconnect(
-                            island.set_lyrics_box_visible
-                        )
-                    except TypeError:
-                        pass
-                try:
-                    self.bridge.state.disconnect(island.set_media_active)
-                except TypeError:
-                    pass
-                try:
-                    self.bridge.colors.disconnect(island.set_colors)
-                except TypeError:
-                    pass
-                island.close()
-                self.islands.remove(island)
-                break
-
     def update_island_config(self, island_id, cfg):
         """Apply a changed config to a single island in place (no rebuild)."""
         for island in self.islands:
@@ -217,29 +244,6 @@ class IslandManager:
                 self._position_secondaries()
                 break
 
-    def update_all(self, islands_list):
-        """Rebuild every island after the settings list gains or loses an entry."""
-        for island in self.islands:
-            if isinstance(island, MusicIsland):
-                try:
-                    self.bridge.state.disconnect(island.set_state)
-                    self.bridge.cover.disconnect(island.set_cover)
-                    self.bridge.text.disconnect(island.set_lyric)
-                    self.bridge.lyrics_box_visibility.disconnect(
-                        island.set_lyrics_box_visible
-                    )
-                except TypeError:
-                    pass
-            try:
-                self.bridge.colors.disconnect(island.set_colors)
-            except TypeError:
-                pass
-            island.close()
-        self.islands.clear()
-        for cfg in islands_list:
-            self.add_island(cfg)
-        self._position_secondaries()
-
     def get_configs(self):
         """Return the current configuration dictionary for every island."""
-        return [island.config for island in self.islands]
+        return copy.deepcopy(self._configs)

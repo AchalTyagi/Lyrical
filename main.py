@@ -718,28 +718,21 @@ def main():
     _last_islands = None
 
     def _sync_islands():
-        """Poll settings.json and rebuild or update islands only when config changes."""
+        """Poll settings.json and update the islands only when something changes."""
         nonlocal _last_islands
         try:
-            islands = settings.load().get("islands", [])
+            data = settings.load()
         except Exception:
             logger.exception("Could not load island settings during synchronization")
             return
-        if _last_islands is None:
-            _last_islands = copy.deepcopy(islands)
+        current = (data.get("islands", []), data.get("load_all_islands", False))
+        if current == _last_islands:
             return
-        if len(islands) != len(_last_islands) or [i.get("id") for i in islands] != [i.get("id") for i in _last_islands]:
-            _last_islands = copy.deepcopy(islands)
-            manager.update_all(islands)
-            return
-        for new_cfg, old_cfg in zip(islands, _last_islands):
-            if new_cfg != old_cfg:
-                iid = new_cfg.get("id")
-                try:
-                    manager.update_island_config(iid, new_cfg)
-                except Exception:
-                    logger.exception("Could not update island config %s", iid)
-        _last_islands = copy.deepcopy(islands)
+        _last_islands = copy.deepcopy(current)
+        try:
+            manager.sync(*current)
+        except Exception:
+            logger.exception("Could not update the islands")
 
     island_watch = QTimer()
     island_watch.timeout.connect(_sync_islands)

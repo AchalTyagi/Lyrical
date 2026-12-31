@@ -1,4 +1,5 @@
 {
+  "load_all_islands": false,
   "background_mode": "cover",
   "solid_top": "#28283c",
   "solid_bottom": "#14141e",

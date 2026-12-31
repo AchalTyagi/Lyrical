@@ -4,7 +4,7 @@
 
 Lyrical adds small pills to the top of your screen that open when you hover over them, giving quick access to music, the time, system controls, your apps and your clipboard. A separate floating box shows the lyrics of the song you're playing.
 
-**Version 1.2.1**
+**Version 1.2.2**
 
 ---
 
@@ -66,7 +66,7 @@ Nine faces: Digital (24-hour), Analog, Minimal, 12-hour, Date and time, Flip clo
 - Animated live preview of the islands and lyrics box
 - Live clock face gallery
 - Heart animation previews and a favorite songs list
-- Changes are saved and applied automatically
+- Review changes and apply them, or save and close
 - Log viewer and reset to defaults
 
 ## Requirements

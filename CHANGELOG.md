@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.2.2
+
+### Added
+- Apply, Save and Discard buttons in Settings, with a summary of changes
+- Option to load all islands on startup (Advanced)
+
+### Changed
+- Settings are no longer saved until you press Apply or Save
+- Switched-off islands are not created, which saves memory
+- Copied images use much less memory
+
 ## 1.2.1
 
 ### Added
