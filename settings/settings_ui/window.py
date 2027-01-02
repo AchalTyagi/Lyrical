@@ -178,7 +178,7 @@ PAGES = (
     ("ISLANDS", "Drop Shelf", 0xE8B7, "⇩",
      "Park files and text, then drag them into another app."),
     ("ISLANDS", "Performance", 0xE9D9, "◔",
-     "CPU, memory, network and disk at a glance."),
+     "CPU, memory, network, busiest apps and PC details."),
     ("APP", "Media Players", 0xE768, "▶",
      "Control which Windows media sessions Lyrical follows."),
     ("APP", "Advanced", 0xE90F, "⋯",
@@ -746,7 +746,7 @@ class SettingsApp(QMainWindow):
         self.badge.setScaledContents(True)
         self.badge.setFixedSize(32, 32)
         top.addWidget(self.badge)
-        name = QLabel("Lyrical 1.2")
+        name = QLabel("Lyrical 1.3")
         name.setObjectName("appName")
         top.addWidget(name)
         subtitle = QLabel("Settings")
@@ -1121,7 +1121,7 @@ class SettingsApp(QMainWindow):
                 "A Windows desktop app for live lyrics, media playback, "
                 "and compact system islands."
             ))
-            app_layout.addWidget(QLabel("Version 1.2.2"))
+            app_layout.addWidget(QLabel("Version 1.3.0"))
             form.addRow(app_card)
 
             details_card = QGroupBox("Details")

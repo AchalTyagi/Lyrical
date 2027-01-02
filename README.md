@@ -4,7 +4,7 @@
 
 Lyrical adds small pills to the top of your screen that open when you hover over them, giving quick access to music, the time, system controls, your apps and your clipboard. A separate floating box shows the lyrics of the song you're playing.
 
-**Version 1.2.2**
+**Version 1.3.0**
 
 ---
 
@@ -50,6 +50,15 @@ Nine faces: Digital (24-hour), Analog, Minimal, 12-hour, Date and time, Flip clo
 ### Clipboard island
 - Up to 20 recent items: text, images and copied files
 - Copy an item again, delete it, or clear the history
+
+### Drop Shelf island
+- Drag files or text onto the pill, then drag them into another app
+- Dragging out always copies; the shelf empties when Lyrical exits
+
+### Performance island
+- CPU and memory gauges, CPU history, network speed and uptime
+- The busiest apps, battery time, process count and Lyrical's own usage
+- The closed pill turns amber or red when CPU or memory stays high
 
 ### Lyrics box
 - Synced lyrics from [LRCLIB](https://lrclib.net/) when available

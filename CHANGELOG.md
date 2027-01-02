@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.0
+
+### Added
+- Drop Shelf island for parking files and text
+- Performance island with gauges, network speed, top apps, uptime and PC details
+- Warning color on the Performance pill when the PC stays busy
+
 ## 1.2.2
 
 ### Added
