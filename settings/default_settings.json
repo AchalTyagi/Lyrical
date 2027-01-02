@@ -157,6 +157,44 @@
       "translucent": false,
       "open_width": 360,
       "open_height": 340
+    },
+    {
+      "id": "shelf-1",
+      "type": "shelf",
+      "position": "left",
+      "enabled": false,
+      "opacity": 98,
+      "radius": 36,
+      "closed_width": 160,
+      "closed_height": 8,
+      "top_gap": 0,
+      "speed": "normal",
+      "delay": 330,
+      "background_mode": "cover",
+      "color": "#0a0a0c",
+      "text_color": "#ffffff",
+      "translucent": false,
+      "open_width": 360,
+      "open_height": 270
+    },
+    {
+      "id": "performance-1",
+      "type": "performance",
+      "position": "right",
+      "enabled": false,
+      "opacity": 98,
+      "radius": 36,
+      "closed_width": 160,
+      "closed_height": 8,
+      "top_gap": 0,
+      "speed": "normal",
+      "delay": 330,
+      "background_mode": "cover",
+      "color": "#0a0a0c",
+      "text_color": "#ffffff",
+      "translucent": false,
+      "open_width": 340,
+      "open_height": 366
     }
   ]
 }

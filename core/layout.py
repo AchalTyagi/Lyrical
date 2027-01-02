@@ -1,7 +1,7 @@
 """Closed-pill layout shared by the island manager and the settings preview."""
 
 POSITION_ORDER = {"left": 0, "center": 1, "right": 2}
-TYPE_ORDER = {"shortcuts": 0, "clock": 1, "music": 2, "system": 3, "clipboard": 4}
+TYPE_ORDER = {"shortcuts": 0, "clock": 1, "music": 2, "system": 3, "clipboard": 4, "shelf": 5, "performance": 6}
 
 
 def fit_closed_widths(desired_widths, available_width, gap=10):

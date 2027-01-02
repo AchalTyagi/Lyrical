@@ -39,6 +39,7 @@ def _default_island(island_type):
 
 DEFAULT_SHORTCUTS_ISLAND = _default_island("shortcuts")
 DEFAULT_CLIPBOARD_ISLAND = _default_island("clipboard")
+NEWER_ISLANDS = [_default_island(kind) for kind in ("shelf", "performance")]
 
 
 def load():
@@ -54,12 +55,16 @@ def load():
         islands.append(copy.deepcopy(DEFAULT_SHORTCUTS_ISLAND))
     if isinstance(islands, list) and islands and not any(isinstance(island, dict) and island.get("type") == "clipboard"for island in islands):
         islands.append(copy.deepcopy(DEFAULT_CLIPBOARD_ISLAND))
+    if isinstance(islands, list) and islands:
+        # Add islands introduced after the user's settings were first saved.
+        present = {i.get("type") for i in islands if isinstance(i, dict)}
+        islands += [copy.deepcopy(i) for i in NEWER_ISLANDS if i["type"] not in present]
     if isinstance(islands, list):
         for island in islands:
             if not isinstance(island, dict):
                 continue
             island_type = island.get("type")
-            if island_type in ("clock", "system", "shortcuts", "clipboard"):
+            if island_type in ("clock", "system", "shortcuts", "clipboard", "shelf", "performance"):
                 if (island_type == "shortcuts" and island.get("closed_width") == 140 and island.get("translucent") is not True):
                     island["closed_width"] = 160
                 island["translucent"] = False

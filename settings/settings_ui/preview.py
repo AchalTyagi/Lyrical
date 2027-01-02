@@ -121,6 +121,8 @@ def open_size(cfg):
     if kind == "shortcuts":
         rows = max(1, (len(cfg.get("apps", [])) + len(cfg.get("folders", [])) + 5) // 5)
         return cfg.get("open_width", 360), 54 + rows * 68 + (rows - 1) * 6
+    if kind == "performance":
+        return 340, 366
     return cfg.get("open_width", 360), cfg.get("open_height", 340)
 
 

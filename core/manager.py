@@ -11,6 +11,8 @@ from islands.clock import ClockIsland
 from islands.system import SystemIsland
 from islands.shortcuts import ShortcutsIsland
 from islands.clipboard import ClipboardIsland
+from islands.shelf import ShelfIsland
+from islands.performance import PerformanceIsland
 
 _ISLAND_CLASSES = {
     "music": MusicIsland,
@@ -18,6 +20,8 @@ _ISLAND_CLASSES = {
     "system": SystemIsland,
     "shortcuts": ShortcutsIsland,
     "clipboard": ClipboardIsland,
+    "shelf": ShelfIsland,
+    "performance": PerformanceIsland,
 }
 
 
@@ -92,7 +96,8 @@ class IslandManager:
                 getattr(self.bridge, name).disconnect(slot)
             except (TypeError, RuntimeError):
                 pass
-        for timer in (island.timer, getattr(island, "battery_timer", None)):
+        for timer in (island.timer, getattr(island, "battery_timer", None),
+                      getattr(island, "sample_timer", None)):
             if timer is not None:
                 timer.stop()
         if island.island_type == "clipboard":

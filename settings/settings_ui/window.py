@@ -175,6 +175,10 @@ PAGES = (
      "Appearance and behaviour of the Shortcuts Island."),
     ("ISLANDS", "Clipboard Island", 0xE77F, "❐",
      "Appearance, size and animation of the Clipboard Island."),
+    ("ISLANDS", "Drop Shelf", 0xE8B7, "⇩",
+     "Park files and text, then drag them into another app."),
+    ("ISLANDS", "Performance", 0xE9D9, "◔",
+     "CPU, memory, network and disk at a glance."),
     ("APP", "Media Players", 0xE768, "▶",
      "Control which Windows media sessions Lyrical follows."),
     ("APP", "Advanced", 0xE90F, "⋯",
@@ -182,7 +186,8 @@ PAGES = (
     ("APP", "About", 0xE946, "ⓘ",
      "Application information, local data and network use."),
 )
-ISLAND_PAGES = {1: "music", 2: "clock", 3: "system", 4: "shortcuts", 5: "clipboard"}
+ISLAND_PAGES = {1: "music", 2: "clock", 3: "system", 4: "shortcuts", 5: "clipboard",
+                6: "shelf", 7: "performance"}
 
 SWITCH_HELP = {
     "box_enabled": "Show the floating synced lyrics window on the desktop.",
@@ -813,7 +818,10 @@ class SettingsApp(QMainWindow):
 
         for page in (
             page_general, page_music, page_clock, page_system,
-            page_shortcuts, page_clipboard, page_players, page_advanced,
+            page_shortcuts, page_clipboard,
+            self._build_island_page("shelf", COMMON_ISLAND_SPECS),
+            self._build_island_page("performance", COMMON_ISLAND_SPECS),
+            page_players, page_advanced,
             page_about,
         ):
             self.stack.addWidget(page)
@@ -1227,7 +1235,7 @@ class SettingsApp(QMainWindow):
             self.preview.set_mode("islands", selected)
         else:
             self.preview.set_mode("lyrics" if index == 0 else "idle")
-        self.preview.setVisible(index < 6)
+        self.preview.setVisible(index == 0 or index in ISLAND_PAGES)
 
     def collect_values(self):
         result = copy.deepcopy(self.data)
